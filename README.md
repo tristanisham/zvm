@@ -644,6 +644,7 @@ invocation, so summing separate `du` runs per version overstates usage.
 If you want to run a version of Zig without setting it as your default, the new
 `run` command is your friend. The version argument accepts
 [shorthand](#version-shorthand) and [aliases](#version-aliases).
+`exec` is an alias for `run`. Use `-` in the version position to select `master`.
 
 ```sh
 zig version
@@ -657,6 +658,8 @@ zvm run .12 version     # Shorthand works too
 
 zvm run stable version  # Run against the latest stable
 # 0.16.0
+
+zvm exec - version      # Run against master
 
 zig version
 # 0.13.0

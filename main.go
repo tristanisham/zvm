@@ -299,12 +299,17 @@ var zvmApp = &opts.Command{
 			},
 		},
 		{
-			Name:  "run",
-			Usage: "Run a command with the given Zig version",
-			// Args:  true,
+			Name:            "run",
+			Usage:           "Run a command with the given Zig version",
+			Description:     "Use - in the version position to select master.",
+			Aliases:         []string{"exec"},
 			SkipFlagParsing: true,
 			Action: func(ctx context.Context, cmd *opts.Command) error {
-				versionArg, err := resolveVersionArg(ctx, cmd.Args().First())
+				version := cmd.Args().First()
+				if version == "-" {
+					version = "master"
+				}
+				versionArg, err := resolveVersionArg(ctx, version)
 				if err != nil {
 					return err
 				}
@@ -334,7 +339,6 @@ var zvmApp = &opts.Command{
 				}
 
 				return nil
-
 			},
 		},
 		{
@@ -623,7 +627,6 @@ var zvmApp = &opts.Command{
 				}
 				ranSelfUpgrade = true
 				return zvm.Upgrade()
-
 			},
 		},
 		{

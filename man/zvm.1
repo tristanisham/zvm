@@ -1,6 +1,6 @@
 .\" Copyright 2026 Tristan Isham. All rights reserved.
 .\" Use of this source code is governed by the MIT license.
-.TH ZVM 1 "August 2026" "ZVM v0.9.5" "User Commands"
+.TH ZVM 1 "August 2026" "ZVM v0.9.6" "User Commands"
 .SH NAME
 zvm \- manage installed Zig and ZLS versions
 .SH SYNOPSIS
@@ -100,8 +100,12 @@ switching automatically on directory change.
 See
 .BR zvm-env (1).
 .TP
-.B run
+.BR run ", " exec
 Run Zig from an installed version or the project's minimum Zig version.
+Use
+.B \-
+in the version position to select
+.BR master .
 See
 .BR zvm-run (1).
 .TP

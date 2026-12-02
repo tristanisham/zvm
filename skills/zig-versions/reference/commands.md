@@ -47,6 +47,10 @@ Switch between versions of Zig
 
 Run a command with the given Zig version
 
+Aliases: `zvm exec`
+
+Use - in the version position to select master.
+
 ## `zvm list-remote`
 
 List all remote Zig versions

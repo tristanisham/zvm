@@ -38,11 +38,12 @@ zvm run 0.14.0 build test
 
 **Use `zvm run` by default. Only run `zvm use` when the user asked to switch their active version.**
 
-`zvm run` does not parse flags after the version, so pass the Zig arguments directly. Do not insert a `--` separator — it is forwarded to Zig as a literal argument and Zig will reject it.
+`zvm exec` is an alias for `zvm run`. Use `-` in the version position to select `master`. ZVM forwards every argument after the version directly to Zig, including any `--` that Zig or its subcommand expects.
 
 ```sh
 zvm run 0.14.0 build test      # correct
 zvm run 0.14.0 -- build test   # wrong, "--" reaches zig
+zvm exec - build test         # use master
 ```
 
 If the version given to `zvm run` is not a known Zig version, zvm falls back to `.minimum_zig_version` from `build.zig.zon` in the current directory.

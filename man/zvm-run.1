@@ -1,9 +1,13 @@
 .\" Copyright 2026 Tristan Isham. All rights reserved.
-.TH ZVM-RUN 1 "August 2026" "ZVM v0.9.5" "User Commands"
+.TH ZVM-RUN 1 "August 2026" "ZVM v0.9.6" "User Commands"
 .SH NAME
-zvm-run \- run Zig without changing the active version
+zvm-run, zvm-exec \- run Zig without changing the active version
 .SH SYNOPSIS
 .B zvm run
+.RI [ version ]
+.RI [ zig-arguments ...]
+.br
+.B zvm exec
 .RI [ version ]
 .RI [ zig-arguments ...]
 .SH DESCRIPTION
@@ -16,6 +20,10 @@ If the requested version is not installed, ZVM offers to install it.
 Accepting this prompt installs it as the global default before running it.
 Version shorthand and aliases are accepted; see
 .BR zvm (1).
+Use
+.B \-
+in the version position to select
+.BR master .
 .PP
 When no version is supplied, ZVM reads
 .B .minimum_zig_version
@@ -34,6 +42,7 @@ are passed directly to Zig, including arguments beginning with a hyphen.
 zvm run 0.13.0 version
 zvm run .14 build test
 zvm run master build run -- --port 8080
+zvm exec - build run -- --port 8080
 zvm run build --help
 .EE
 .SH SEE ALSO

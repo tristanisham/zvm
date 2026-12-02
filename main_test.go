@@ -445,8 +445,8 @@ func TestSubcommand(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
-			if got := subcommand(tt.args); got != tt.want {
-				t.Fatalf("subcommand(%q) = %q, want %q", tt.args, got, tt.want)
+			if got := cli.Subcommand(tt.args); got != tt.want {
+				t.Fatalf("cli.Subcommand(%q) = %q, want %q", tt.args, got, tt.want)
 			}
 		})
 	}

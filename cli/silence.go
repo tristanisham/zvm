@@ -2,7 +2,7 @@
 // Use of this source code is governed by the MIT
 // license that can be found in the LICENSE file.
 
-package main
+package cli
 
 import (
 	"fmt"
@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tristanisham/zvm/cli"
 	"github.com/tristanisham/zvm/cli/meta"
 	opts "github.com/urfave/cli/v3"
 )
@@ -18,39 +17,37 @@ import (
 // Tags accepted by --silent. Each one names a part of ZVM that can be
 // silenced for a single run.
 const (
-	// SilenceAUC silences the automatic upgrade checker: no network request
+	// silenceAUC silences the automatic upgrade checker: no network request
 	// is made and no upgrade notice is printed.
-	SilenceAUC = "auc"
+	silenceAUC = "auc"
 )
 
 // silenceTags lists every tag --silent accepts, in display order. A bare
 // --silent silences all of them.
-var silenceTags = []string{SilenceAUC}
+var silenceTags = []string{silenceAUC}
 
 // completionFlag is the argument urfave/cli appends to a shell completion
 // request. It is only honored as the last argument.
 const completionFlag = "--generate-shell-completion"
 
-// silentFlag is the global --silent flag.
-var silentFlag = &opts.GenericFlag{
-	Name: "silent",
-	Usage: "silence parts of ZVM for this run; bare --silent silences everything, " +
-		"or name tags (comma-separated): auc = automatic upgrade checker",
-	Value: &silenceValue{},
-	// main reads --silent before Run (see parseSilence), and only scans the
-	// global flags ahead of the subcommand. Local keeps urfave/cli from
-	// accepting it after the subcommand, where it would parse but have no
-	// effect.
-	Local: true,
-}
+// NewSilentFlag creates the global --silent flag.
+func NewSilentFlag() *opts.GenericFlag {
+	flag := &opts.GenericFlag{
+		Name: "silent",
+		Usage: "silence parts of ZVM for this run; bare --silent silences everything, " +
+			"or name tags (comma-separated): auc = automatic upgrade checker",
+		Value: &silenceValue{},
+		// main pre-parses --silent ahead of the subcommand. Local keeps
+		// urfave/cli from accepting the flag after the subcommand.
+		Local: true,
+	}
 
-func init() {
-	// The default help line would read "--silent value", suggesting
-	// `--silent auc`. Tags must be attached with "=": a separate word is
-	// taken as the subcommand.
-	silentFlag.SetStringer(func(f opts.Flag) string {
-		return "--silent[=TAGS]\t" + silentFlag.Usage
+	// Tags must be attached with "=" because a separate word is taken as
+	// the subcommand.
+	flag.SetStringer(func(f opts.Flag) string {
+		return "--silent[=TAGS]\t" + flag.Usage
 	})
+	return flag
 }
 
 // silenceValue is the value of --silent. It reports itself as a bool flag so
@@ -79,7 +76,7 @@ func (s *silenceValue) Set(val string) error {
 	for _, tag := range strings.Split(val, ",") {
 		tag = strings.ToLower(strings.TrimSpace(tag))
 		if !slices.Contains(silenceTags, tag) {
-			return fmt.Errorf("%w: unknown --silent tag %q (valid: %s)", cli.ErrInvalidInput, tag, strings.Join(silenceTags, ", "))
+			return fmt.Errorf("%w: unknown --silent tag %q (valid: %s)", ErrInvalidInput, tag, strings.Join(silenceTags, ", "))
 		}
 		s.tags[tag] = true
 	}
@@ -139,9 +136,9 @@ func parseSilence(args []string) *silenceValue {
 	return s
 }
 
-// upgradeCheckDisabled reports whether the automatic upgrade checker should
+// UpgradeCheckDisabled reports whether the automatic upgrade checker should
 // stay off for this run. args is os.Args[1:].
-func upgradeCheckDisabled(args []string) bool {
+func UpgradeCheckDisabled(args []string) bool {
 	if _, ok := os.LookupEnv("ZVM_DISABLE_AUC"); ok {
 		return true
 	}
@@ -156,7 +153,7 @@ func upgradeCheckDisabled(args []string) bool {
 		return true
 	}
 
-	if parseSilence(args).Has(SilenceAUC) {
+	if parseSilence(args).Has(silenceAUC) {
 		return true
 	}
 
@@ -172,12 +169,28 @@ func upgradeCheckDisabled(args []string) bool {
 	// sourced: none may wait on the network or print a notice.
 	// Only the subcommand counts: `zvm run 0.15.1 env` runs `zig env` and
 	// should still check for upgrades.
-	switch subcommand(args) {
-	case "env", cli.OnCdCommand, "completion":
+	switch Subcommand(args) {
+	case "env", OnCdCommand, "completion":
 		return true
 	}
 
-	return subcommand(args) == "" && (slices.Contains(args, "--skill") ||
+	return Subcommand(args) == "" && (slices.Contains(args, "--skill") ||
 		slices.Contains(args, "--skill=true") || slices.Contains(args, "-skill") ||
 		slices.Contains(args, "-skill=true"))
+}
+
+// Subcommand returns the name of the command in args (os.Args[1:]), skipping
+// global flags and the value of --color.
+func Subcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--color" || arg == "-color":
+			i++ // skip its value
+		case strings.HasPrefix(arg, "-"):
+		default:
+			return arg
+		}
+	}
+	return ""
 }

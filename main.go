@@ -80,7 +80,7 @@ var zvmApp = &opts.Command{
 	ExitErrHandler: func(ctx context.Context, cmd *opts.Command, err error) {},
 	// app-global flags
 	Flags: []opts.Flag{
-		silentFlag,
+		cli.NewSilentFlag(),
 		&opts.BoolFlag{
 			Name:  "skill",
 			Usage: "print the Zig Versions agent skill and command reference to stdout",
@@ -774,7 +774,7 @@ func main() {
 		log.SetLevel(log.DebugLevel)
 	}
 
-	checkUpgradeDisabled := upgradeCheckDisabled(os.Args[1:])
+	checkUpgradeDisabled := cli.UpgradeCheckDisabled(os.Args[1:])
 
 	log.Debug("Automatic Upgrade Checker", "disabled", checkUpgradeDisabled, "noAutoUpgrades", meta.NoAutoUpgrades)
 
@@ -794,7 +794,7 @@ func main() {
 	}
 
 	// `zvm settings` reports problems itself.
-	if subcommand(os.Args[1:]) != "settings" {
+	if cli.Subcommand(os.Args[1:]) != "settings" {
 		zvm.Settings.WarnProblems()
 	}
 
@@ -894,20 +894,4 @@ func completeZVMCommands(ctx context.Context, cmd *opts.Command) {
 			fmt.Fprintf(cmd.Root().Writer, "%s:%s\n", alias, command.Usage)
 		}
 	}
-}
-
-// subcommand returns the name of the command in args (os.Args[1:]), skipping
-// global flags and the value of --color.
-func subcommand(args []string) string {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--color" || arg == "-color":
-			i++ // skip its value
-		case strings.HasPrefix(arg, "-"):
-		default:
-			return arg
-		}
-	}
-	return ""
 }

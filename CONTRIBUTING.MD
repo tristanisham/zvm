@@ -6,7 +6,7 @@ decided to write up some basic rules for contributing that I'd like all future
 P.R.'s to follow.
 
 1. Please run `go fmt .` before submitting your P.R. Go is a very opinionated
-   language, and how you define function can affect visibilty across the whole
+   language, and how you define function can affect visibility across the whole
    program. Unless your function needs to be used by a different package,
    default to private (lowercase names). You should also use camelCase for all
    your variables, functions, and fields. Submissions using snake case, kebab
@@ -21,7 +21,7 @@ P.R.'s to follow.
    I check all regularly.
 
 I hope you feel comfortable contributing to ZVM and know that I greatly
-appreaciate every contribution. I'm just one person so seeing community members
+appreciate every contribution. I'm just one person so seeing community members
 care enough to write code for this project warms my heart. Thank you in advance.
 
 ## Validation
@@ -43,7 +43,7 @@ review behavior descriptions against the implementation as well.
 Regardless of your thoughts on generative AI, as
 [Linus Torvalds said](https://www.youtube.com/watch?v=mfv0V1SxbNA), "The genie
 is out of the bottle". ZVM itself employs Gemini Code Assist in this repo to
-assist with evaluating new PRs for vulnerabilies, styling defects, and other
+assist with evaluating new PRs for vulnerabilities, styling defects, and other
 issues that can be address by the pull request's author. It does not make any
 decisions or write any code without manual review and approval.
 

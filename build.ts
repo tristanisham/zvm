@@ -148,6 +148,8 @@ async function tarFile(
       options: {
         // Preserve executable permissions in Unix release archives
         mode: 0o755,
+        // Do not stamp the wall clock into reproducible archives.
+        mtime: 0,
       },
     },
   ])
@@ -162,7 +164,12 @@ async function zipFile(
 ): Promise<void> {
   const writer = new zip.ZipWriter(new zip.BlobWriter("application/zip"));
   const file = await Deno.open(src);
-  await writer.add(entryName, file.readable);
+  await writer.add(entryName, file.readable, {
+    // ZIP's DOS timestamp stores local calendar time, not a UTC instant.
+    // Use its earliest representable date and omit extended timestamps.
+    lastModDate: new Date(1980, 0, 1),
+    extendedTimestamp: false,
+  });
   const blob = await writer.close();
   await blob.stream().pipeTo((await Deno.create(dest)).writable);
 }

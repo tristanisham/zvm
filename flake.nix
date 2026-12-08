@@ -21,7 +21,7 @@
         {
           default = pkgs.buildGo127Module {
             pname = "zvm";
-            version = "0.9.6";
+            version = "0.9.7";
 
             src = ./.;
             vendorHash = "sha256-YIhYRq55WWcXz50DDRgMzzXNKbA16vlfKqlrgziD1qA=";

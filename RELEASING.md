@@ -24,9 +24,10 @@ versions, and builds the release archives. It stops if any step fails. The
 
 To reproduce CI locally, use the Go version in `go.mod` and the exact Deno
 version in `.github/workflows/release.yml`, then run `deno task build` on a
-clean checkout of the same commit with default build flags. The release workflow
-logs SHA-256 checksums for every archive before uploading anything. A dirty
-checkout can change the embedded Go version-control metadata.
+clean full checkout of the same commit with up-to-date tags and default build
+flags. The release workflow logs SHA-256 checksums for every archive before
+uploading anything. A dirty or shallow checkout can change the embedded Go
+version-control metadata.
 
 The `Plugin Sync` workflow is a release-time backstop and also regenerates the
 skill's command reference from the CLI. Drift is normally caught earlier by

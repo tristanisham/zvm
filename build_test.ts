@@ -43,20 +43,22 @@ exit 2
 `,
         );
         await Deno.chmod(fakeGo, 0o755);
-        const result = await new Deno.Command(Deno.execPath(), {
-          args: [
-            "run",
-            "-A",
-            "--cached-only",
-            "--config",
-            fileURLToPath(new URL("deno.jsonc", import.meta.url)),
-            fileURLToPath(new URL("build.ts", import.meta.url)),
-          ],
-          cwd: root,
-          env: { PATH: toolsDir },
-          stdout: "piped",
-          stderr: "piped",
-        }).output();
+        const runBuild = (TZ: string) =>
+          new Deno.Command(Deno.execPath(), {
+            args: [
+              "run",
+              "-A",
+              "--cached-only",
+              "--config",
+              fileURLToPath(new URL("deno.jsonc", import.meta.url)),
+              fileURLToPath(new URL("build.ts", import.meta.url)),
+            ],
+            cwd: root,
+            env: { PATH: toolsDir, TZ },
+            stdout: "piped",
+            stderr: "piped",
+          }).output();
+        const result = await runBuild("UTC");
         if (result.code !== (fail ? 1 : 0)) {
           throw new Error(new TextDecoder().decode(result.stderr));
         }
@@ -68,11 +70,31 @@ exit 2
           throw new Error("build left temporary workspaces behind");
         }
         if (!fail) {
+          const tarPath = join(buildDir, "zvm-linux-386.tar");
+          const zipPath = join(buildDir, "zvm-windows-amd64.zip");
+          const tar = await Deno.readFile(tarPath);
+          const zip = await Deno.readFile(zipPath);
+          const mtime = new TextDecoder().decode(tar.subarray(136, 148))
+            .replace(/\0/g, "").trim();
+          if (!/^0+$/.test(mtime)) throw new Error("TAR mtime was not zero");
+          const zipHeader = new DataView(zip.buffer, zip.byteOffset);
+          if (
+            zipHeader.getUint16(10, true) !== 0 ||
+            zipHeader.getUint16(12, true) !== 0x21
+          ) throw new Error("ZIP did not use 1980-01-01 00:00:00");
+
+          const rerun = await runBuild("Pacific/Honolulu");
+          if (rerun.code !== 0) {
+            throw new Error(new TextDecoder().decode(rerun.stderr));
+          }
           for (
-            const archive of ["zvm-linux-386.tar", "zvm-windows-amd64.zip"]
+            const [path, before] of [[tarPath, tar], [zipPath, zip]] as const
           ) {
-            const info = await Deno.stat(join(buildDir, archive));
-            if (info.size === 0) throw new Error(`empty archive: ${archive}`);
+            const after = await Deno.readFile(path);
+            if (
+              before.length !== after.length ||
+              before.some((byte, i) => byte !== after[i])
+            ) throw new Error(`archive changed across time zones: ${path}`);
           }
         }
       } finally {

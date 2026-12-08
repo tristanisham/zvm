@@ -24,6 +24,9 @@ on:
       - .github/scripts/pkg.ts
       - .github/scripts/pkg_test.ts
       - deno.jsonc
+      - deno.lock
+      - go.mod
+      - go.sum
 
 permissions:
   contents: read
@@ -56,7 +59,7 @@ jobs:
       - name: Set up Deno
         uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
+          deno-version: v2.9.6
 
       - name: Check tag version
         run: |
@@ -73,6 +76,25 @@ jobs:
           cd build
           sha256sum zvm-*.tar zvm-*.zip > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Verify archive parity with deno task build
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_dir=$(mktemp -d)
+          trap 'git worktree remove --force "$check_dir/source" 2>/dev/null || true; rmdir "$check_dir"' EXIT
+          git worktree add --detach "$check_dir/source" HEAD
+          (
+            cd "$check_dir/source"
+            deno task build
+            cd build
+            sha256sum zvm-*.tar zvm-*.zip > SHA256SUMS
+          )
+          diff -u build/SHA256SUMS "$check_dir/source/build/SHA256SUMS"
+          for archive in build/zvm-*.tar build/zvm-*.zip; do
+            cmp "$archive" "$check_dir/source/$archive"
+          done
+          echo "All release archives match deno task build byte for byte."
 
       - name: Attest build provenance
         if: env.PUBLISH == 'true'

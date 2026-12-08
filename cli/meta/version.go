@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	VERSION = "v0.9.6"
+	VERSION = "v0.9.7"
 
 	// VERSION = "v0.0.0" // For testing zvm upgrade
 

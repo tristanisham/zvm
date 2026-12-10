@@ -5,10 +5,22 @@
 import { parseArgs } from "@std/cli/parse-args";
 import { TarStream, type TarStreamInput } from "@std/tar";
 import * as zip from "@zip-js/zip-js";
-import { syncPackageVersions } from "./.github/scripts/pkg.ts";
+import { checkReleaseTag, syncPackageVersions } from "./.github/scripts/pkg.ts";
 
 // Command to count final build results
 //  find ./build -type f \( -name "*.tar" -o -name "*.zip" \) | wc -l
+
+// Refuse to build archives from a release tag whose VERSION is wrong, before
+// anything in the checkout is touched.
+try {
+  await checkReleaseTag();
+} catch (error) {
+  console.error(
+    `%c${error instanceof Error ? error.message : String(error)}`,
+    "color: red;",
+  );
+  Deno.exit(1);
+}
 
 const versionSync = await syncPackageVersions();
 if (versionSync.updated.length > 0) {

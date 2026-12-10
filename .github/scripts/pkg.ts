@@ -61,6 +61,55 @@ function packageVersion(contents: string): string {
   return version.slice(1);
 }
 
+async function git(
+  root: string,
+  ...args: string[]
+): Promise<string | undefined> {
+  let output: Deno.CommandOutput;
+  try {
+    output = await new Deno.Command("git", {
+      args: ["-C", root, ...args],
+      stdout: "piped",
+      stderr: "null",
+    }).output();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return undefined;
+    throw error;
+  }
+  return output.success ? new TextDecoder().decode(output.stdout) : undefined;
+}
+
+/**
+ * Fails when the checkout's HEAD carries `v*` tags and none of them equals
+ * `VERSION` in cli/meta/version.go, so a release can't be built from a tag
+ * that would report another version (see issue #222). It does nothing outside
+ * a Git checkout of `root`, such as a source tarball, even one unpacked inside
+ * another repository.
+ */
+export async function checkReleaseTag(root = Deno.cwd()): Promise<void> {
+  const version = `v${
+    packageVersion(await Deno.readTextFile(join(root, versionSource)))
+  }`;
+
+  const topLevel = (await git(root, "rev-parse", "--show-toplevel"))?.trim();
+  if (
+    !topLevel || await Deno.realPath(topLevel) !== await Deno.realPath(root)
+  ) {
+    return;
+  }
+
+  const tags = (await git(root, "tag", "--points-at", "HEAD", "--list", "v*"))
+    ?.split("\n").map((tag) => tag.trim()).filter(Boolean) ?? [];
+  if (tags.length > 0 && !tags.includes(version)) {
+    throw new Error(
+      `HEAD is tagged ${
+        tags.join(", ")
+      } but ${versionSource} says ${version}. ` +
+        `Bump VERSION, run \`deno task pkg\`, and tag the commit that contains it.`,
+    );
+  }
+}
+
 function replaceVersion(
   path: string,
   contents: string,

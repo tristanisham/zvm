@@ -13,6 +13,19 @@ publish.
    `deno task build` in a clean worktree at the same commit.
 4. Review the draft's notes on GitHub and publish it manually.
 
+If the `Release` workflow fails, don't build and upload the archives by hand.
+Fix the cause and run the workflow again. If the tag itself is wrong, for
+example it doesn't match `VERSION`, don't move a tag that people may already
+have fetched: bump `VERSION` and release a new version instead. v0.9.6 was
+uploaded by hand after its tag check failed, so building from the tag gave a
+binary that reported v0.9.5 (#222). Run the workflow on an existing tag from the
+Actions tab (`Run workflow`, with the tag as input) or with `gh workflow run
+release.yml -f tag=<version>`.
+
+`deno task build` refuses to run when the commit it builds carries a `v*` tag
+that differs from `VERSION`, so a by-hand build from a mismatched tag fails
+too. Outside a Git checkout, such as a source tarball, it skips this check.
+
 `.github/scripts/pkg.ts` keeps `flake.nix` and the Claude/Codex plugin manifests
 aligned with `cli/meta/version.go`. `deno task build` runs it automatically, but
 run `deno task pkg` before tagging so those changes are included in the release

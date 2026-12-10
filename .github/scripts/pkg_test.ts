@@ -3,7 +3,11 @@
 // license that can be found in the LICENSE file.
 
 import { dirname, join } from "node:path";
-import { packageVersionFiles, syncPackageVersions } from "./pkg.ts";
+import {
+  checkReleaseTag,
+  packageVersionFiles,
+  syncPackageVersions,
+} from "./pkg.ts";
 
 function assertEquals(actual: unknown, expected: unknown): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -90,5 +94,95 @@ Deno.test("syncPackageVersions check reports drift without writing", async () =>
     }
   } finally {
     await Deno.remove(root, { recursive: true });
+  }
+});
+
+async function runGit(cwd: string, ...args: string[]): Promise<void> {
+  const { success, stderr } = await new Deno.Command("git", {
+    args: [
+      "-c",
+      "user.name=zvm test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "tag.gpgsign=false",
+      ...args,
+    ],
+    cwd,
+    stdout: "null",
+    stderr: "piped",
+  }).output();
+  if (!success) {
+    throw new Error(
+      `git ${args.join(" ")}: ${new TextDecoder().decode(stderr)}`,
+    );
+  }
+}
+
+async function taggedFixture(...tags: string[]): Promise<string> {
+  const root = await fixture();
+  await runGit(root, "init", "-q");
+  await runGit(root, "add", "-A");
+  await runGit(root, "commit", "-q", "-m", "fixture");
+  for (const tag of tags) await runGit(root, "tag", tag);
+  return root;
+}
+
+async function releaseTagError(root: string): Promise<string> {
+  try {
+    await checkReleaseTag(root);
+    return "";
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+for (
+  const [name, tags, fails] of [
+    ["an untagged commit", [], false],
+    ["a matching tag", ["v1.2.3"], false],
+    ["a non-release tag", ["nightly"], false],
+    ["a matching tag beside another release tag", ["v1.2.2", "v1.2.3"], false],
+    ["a mismatched release tag", ["v1.2.4"], true],
+  ] as const
+) {
+  Deno.test(`checkReleaseTag ${fails ? "rejects" : "accepts"} ${name}`, async () => {
+    const root = await taggedFixture(...tags);
+    try {
+      const message = await releaseTagError(root);
+      if (fails) {
+        if (!message.includes("v1.2.4") || !message.includes("v1.2.3")) {
+          throw new Error(`expected a tag mismatch error, got: ${message}`);
+        }
+      } else if (message !== "") {
+        throw new Error(`unexpected error: ${message}`);
+      }
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
+Deno.test("checkReleaseTag ignores directories that are not a Git checkout", async () => {
+  const root = await fixture();
+  try {
+    assertEquals(await releaseTagError(root), "");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("checkReleaseTag ignores a tarball unpacked inside a tagged repository", async () => {
+  const outer = await taggedFixture("v9.9.9");
+  try {
+    const source = await fixture();
+    const inner = join(outer, "src", "zvm-1.2.3");
+    await Deno.mkdir(dirname(inner), { recursive: true });
+    await Deno.rename(source, inner);
+    assertEquals(await releaseTagError(inner), "");
+  } finally {
+    await Deno.remove(outer, { recursive: true });
   }
 });

@@ -106,8 +106,8 @@ func FuzzSync(f *testing.F) {
 				knownBug(t, "Sync panics on a zvm-lock line without a colon")
 			}
 			if rest, ok := strings.CutPrefix(trimmed, "//!"); ok {
-				key, _, _ := strings.Cut(rest, ":")
-				if strings.EqualFold(strings.TrimSpace(key), "zvm-lock") {
+				key, _, hasValue := strings.Cut(rest, ":")
+				if hasValue && strings.EqualFold(strings.TrimSpace(key), "zvm-lock") {
 					t.Skip("would reach Use, which prompts to install")
 				}
 			}

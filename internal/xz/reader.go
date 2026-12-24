@@ -97,6 +97,11 @@ func (z *Reader) Read(p []byte) (int, error) {
 			return 0, z.err
 		}
 		z.err = z.advance()
+		if z.err != nil && z.ahead != nil {
+			// Do not read from the source after returning an error.
+			<-z.ahead
+			z.ahead = nil
+		}
 	}
 	n := copy(p, z.out)
 	z.out = z.out[n:]

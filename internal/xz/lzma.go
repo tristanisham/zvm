@@ -118,10 +118,11 @@ func (d *lzmaDecoder) setProperties(b byte) error {
 	if b >= 9*5*5 {
 		return errCorrupt
 	}
-	d.lc, d.lp, d.pb = uint32(b%9), uint32(b/9%5), uint32(b/45)
-	if d.lc+d.lp > 4 {
+	lc, lp, pb := uint32(b%9), uint32(b/9%5), uint32(b/45)
+	if lc+lp > 4 {
 		return errCorrupt
 	}
+	d.lc, d.lp, d.pb = lc, lp, pb
 	return nil
 }
 

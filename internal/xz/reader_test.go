@@ -2,10 +2,12 @@ package xz
 
 import (
 	"bytes"
+	"encoding/hex"
 	"io"
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -262,4 +264,49 @@ func BenchmarkReader(b *testing.B) {
 
 func BenchmarkReference(b *testing.B) {
 	benchmarkReader(b, func(r io.Reader) (io.Reader, error) { return ref.NewReader(r) })
+}
+
+// countingSource counts the bytes read from it. It is not synchronized, so
+// the race detector notices reads in the background.
+type countingSource struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingSource) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
+}
+
+// TestNoReadAfterError checks that the background goroutine has ended when Read
+// returns an error. The block is longer than its header says.
+func TestNoReadAfterError(t *testing.T) {
+	in, err := hex.DecodeString("fd377a585a000000ff12d94102800121010000009280502001000361626364020003656667680000000000001cdf4421a3a1c2b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		src := &countingSource{r: bytes.NewReader(append(bytes.Clone(in), make([]byte, 64)...))}
+		r, err := NewReader(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadAll(r); err == nil {
+			t.Fatal("no error")
+		}
+		n := src.n
+		runtime.Gosched()
+		if src.n != n {
+			t.Fatal("source read after an error")
+		}
+	}
+}
+
+func TestInvalidPropertiesNotStored(t *testing.T) {
+	var d lzmaDecoder
+	if err := d.setProperties(4 + 4*9); err == nil { // lc=4, lp=4
+		t.Fatal("no error")
+	}
+	d.resetState() // used to panic
 }

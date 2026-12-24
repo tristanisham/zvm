@@ -268,8 +268,7 @@ func TestUntarXZDamagedEnd(t *testing.T) {
 		{"wrong index", flip(checksum + 9), true},
 		{"wrong footer", flip(len(good) - 1), true},
 		{"no checksum", good[:checksum], true},
-		// github.com/ulikunitz/xz accepts a file that ends right after a block.
-		// That is harmless here, as everything has been verified by then.
+		{"no index", good[:checksum+8], true},
 		{"no footer", good[:len(good)-12], true},
 		{"last byte missing", good[:len(good)-1], true},
 	}

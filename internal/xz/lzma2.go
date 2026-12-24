@@ -22,15 +22,13 @@ const (
 type lzma2Decoder struct {
 	lzmaDecoder
 	r              io.Reader
-	decode         func(d *lzmaDecoder, in []byte, size int) error // replaced by tests
-	compressed     int64                                           // bytes read from r
-	in             []byte
+	compressed     int64 // bytes read from r
 	needDictReset  bool
 	needProperties bool
 }
 
 func newLZMA2Decoder(r io.Reader, dictSize int) *lzma2Decoder {
-	d := &lzma2Decoder{r: r, decode: (*lzmaDecoder).decodeChunk, in: make([]byte, maxChunkInput+maxOpInput)}
+	d := &lzma2Decoder{r: r}
 	d.reset(dictSize)
 	return d
 }
@@ -118,7 +116,7 @@ func (d *lzma2Decoder) next() ([]byte, error) {
 	}
 	d.reserve(size)
 	begin := d.pos
-	if err := d.decode(&d.lzmaDecoder, d.in[:compressed], size); err != nil {
+	if err := d.decodeChunk(uint32(compressed), size); err != nil {
 		return nil, err
 	}
 	return d.window[begin:d.pos], nil

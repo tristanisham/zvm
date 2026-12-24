@@ -32,10 +32,9 @@ func sample(seed uint64, n, alphabet, matches int) []byte {
 	return b[:n]
 }
 
-// decodeLZMA2 decodes a raw LZMA2 stream with the given chunk decoder.
-func decodeLZMA2(in []byte, dict int, chunk func(*lzmaDecoder, []byte, int) error) ([]byte, error) {
+// decodeLZMA2 decodes a raw LZMA2 stream.
+func decodeLZMA2(in []byte, dict int) ([]byte, error) {
 	d := newLZMA2Decoder(bytes.NewReader(in), dict)
-	d.decode = chunk
 	var out []byte
 	for {
 		p, err := d.next()
@@ -49,15 +48,11 @@ func decodeLZMA2(in []byte, dict int, chunk func(*lzmaDecoder, []byte, int) erro
 	}
 }
 
-// compare checks that the default and the Go decoder agree with each other, and
-// with the reference unless that accepts data that these reject.
+// compare checks that the decoder agrees with the reference, except that it may
+// reject what the reference accepts.
 func compare(t *testing.T, in []byte, dict int) {
 	t.Helper()
-	got, err := decodeLZMA2(in, dict, (*lzmaDecoder).decodeChunk)
-	got2, err2 := decodeLZMA2(in, dict, (*lzmaDecoder).decodeChunkGo)
-	if !bytes.Equal(got, got2) || (err == nil) != (err2 == nil) {
-		t.Fatalf("decoders differ: %d bytes, %v; Go: %d bytes, %v", len(got), err, len(got2), err2)
-	}
+	got, err := decodeLZMA2(in, dict)
 	r, refErr := lzma.Reader2Config{DictCap: dict}.NewReader2(bytes.NewReader(in))
 	if refErr != nil {
 		t.Fatal(refErr)
@@ -99,7 +94,7 @@ func FuzzLZMA2Valid(f *testing.F) {
 		p.LP = min(p.LP, 4-p.LC)
 		size := 4096 << (dict % 8)
 		in := encodeLZMA2(t, data, p, size)
-		got, err := decodeLZMA2(in, size, (*lzmaDecoder).decodeChunk)
+		got, err := decodeLZMA2(in, size)
 		if err != nil || !bytes.Equal(got, data) {
 			t.Fatalf("got %d of %d bytes, %v", len(got), len(data), err)
 		}

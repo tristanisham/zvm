@@ -1,4 +1,4 @@
-//go:build goexperiment.simd && (amd64 || arm64) && !purego
+//go:build goexperiment.simd && (amd64 || arm64)
 
 // Copyright 2026 Tristan Isham. All rights reserved.
 // Use of this source code is governed by the MIT

@@ -20,11 +20,6 @@ const (
 	numStates   = 12
 	minMatchLen = 2
 
-	// maxOpInput bounds the bytes the range decoder reads for one literal or
-	// match, which is about 20. Input is padded by this much so only complete
-	// operations need a check for running past the end.
-	maxOpInput = 32
-
 	// copyStep is the number of bytes copied at once for a match. The window
 	// has this much space after the output.
 	copyStep = 16
@@ -72,6 +67,7 @@ func (l *lenModel) reset() {
 // lzmaDecoder decodes the LZMA chunks of an LZMA2 stream into window.
 type lzmaDecoder struct {
 	model model
+	in    input
 
 	state      uint32
 	reps       [4]uint32
@@ -139,52 +135,90 @@ func bit(p *uint16, rng, code uint32) (r, c, b uint32) {
 	return rng - bound, code - bound, 1
 }
 
-// treeBit decodes one bit without a branch and appends it to sym. Literals,
-// lengths and distances are close to random, so a branch would often be
-// mispredicted.
+// treeBit decodes one bit and appends it to sym. Literals, lengths and
+// distances are close to random, so a branch would often be mispredicted. The
+// compiler uses conditional moves here as long as the block has no computations
+// and nothing it assigns is part of the address of a load. That is why the bit
+// is added to sym afterwards.
 func treeBit(p *uint16, rng, code, sym uint32) (r, c, s uint32) {
 	v := uint32(*p)
 	bound := rng >> probBits * v
-	// mask is all ones for a 0 bit
-	mask := uint32((uint64(code) - uint64(bound)) >> 32)
-	// This is v+(2048-v)>>5 for a 0 bit and v-v>>5 for a 1 bit.
-	*p = uint16(v - uint32(int32(v+mask&(1<<32+1<<moveBits-1-1<<probBits))>>moveBits))
-	return rng - bound + mask&(2*bound-rng), code - bound + mask&bound, 2*sym + 1 + mask
+	r, c = rng-bound, code-bound
+	b, d, d0 := uint32(1), int32(v), int32(v)-ifZero
+	if code < bound {
+		r, c, b, d = bound, code, 0, d0
+	}
+	*p = uint16(v - uint32(d>>moveBits))
+	return r, c, 2*sym + b
 }
 
+// ifZero makes v-(v-ifZero)>>moveBits the same as v+(1<<probBits-v)>>moveBits,
+// so that both updates of a probability end with the same operations.
+const ifZero = 1<<probBits - 1<<moveBits + 1
+
+// treeBitAhead is treeBit with the probability v at p already loaded. v0 and v1
+// are the next ones after a 0 and a 1 bit. Loading both while the bit is being
+// decoded is faster than waiting for it to know the address.
+func treeBitAhead(p *uint16, v, v0, v1, rng, code uint32) (r, c, b, next uint32) {
+	bound := rng >> probBits * v
+	r, c = rng-bound, code-bound
+	d, d0 := int32(v), int32(v)-ifZero
+	b, next = 1, v1
+	if code < bound {
+		r, c, b, d, next = bound, code, 0, d0, v0
+	}
+	*p = uint16(v - uint32(d>>moveBits))
+	return r, c, b, next
+}
+
+// input holds a chunk. Indexing it with a uint16 needs no bounds check. Reading
+// past the end of a corrupt chunk wraps around, which is detected later.
+type input [maxChunkInput]byte
+
 // norm reads the next byte into code when the range has become small.
-func norm(rng, code uint32, in []byte, i int) (r, c uint32, n int) {
+func norm(rng, code uint32, in *input, i uint32) (r, c, n uint32) {
 	if rng < topValue {
-		return rng << 8, code<<8 | uint32(in[i]), i + 1
+		return rng << 8, code<<8 | uint32(in[uint16(i)]), i + 1
 	}
 	return rng, code, i
 }
 
-func literal(probs *[0x300]uint16, rng, code uint32, in []byte, i int) (r, c uint32, n int, b byte) {
-	sym := uint32(1)
+func literal(probs *[0x300]uint16, rng, code uint32, in *input, i uint32) (r, c, n uint32, b byte) {
+	return literalRest(probs, 1, rng, code, in, i)
+}
+
+// matchedLiteral decodes a literal that follows a match. The byte that would
+// have continued the match selects the probabilities until the first bit that
+// differs from it.
+func matchedLiteral(probs *[0x300]uint16, match byte, rng, code uint32, in *input, i uint32) (r, c, n uint32, b byte) {
+	sym, m := uint32(1), uint32(match)
 	for sym < 0x100 {
+		m <<= 1
+		rng, code, sym = treeBit(&probs[0x100+m&0x100+sym&0xff], rng, code, sym)
+		rng, code, i = norm(rng, code, in, i)
+		if sym&1 != m>>8&1 {
+			break
+		}
+	}
+	return literalRest(probs, sym, rng, code, in, i)
+}
+
+// literalRest decodes the remaining bits of a literal that begins with sym.
+func literalRest(probs *[0x300]uint16, sym, rng, code uint32, in *input, i uint32) (r, c, n uint32, b byte) {
+	v, bit := uint32(probs[sym&0xff]), uint32(0)
+	for sym < 0x80 {
+		rng, code, bit, v = treeBitAhead(&probs[sym], v, uint32(probs[2*sym]), uint32(probs[2*sym+1]), rng, code)
+		rng, code, i = norm(rng, code, in, i)
+		sym = 2*sym + bit
+	}
+	if sym < 0x100 {
 		rng, code, sym = treeBit(&probs[sym], rng, code, sym)
 		rng, code, i = norm(rng, code, in, i)
 	}
 	return rng, code, i, byte(sym)
 }
 
-// matchedLiteral decodes a literal that follows a match. The byte that would
-// have continued the match selects the probabilities until the first bit that
-// differs from it.
-func matchedLiteral(probs *[0x300]uint16, match byte, rng, code uint32, in []byte, i int) (r, c uint32, n int, b byte) {
-	sym, m, offset := uint32(1), uint32(match), uint32(0x100)
-	for sym < 0x100 {
-		m <<= 1
-		matchBit := m & offset
-		rng, code, sym = treeBit(&probs[offset+matchBit+sym], rng, code, sym)
-		rng, code, i = norm(rng, code, in, i)
-		offset &= ^(matchBit ^ -(sym & 1))
-	}
-	return rng, code, i, byte(sym)
-}
-
-func (l *lenModel) decode(posState uint32, rng, code uint32, in []byte, i int) (r, c uint32, n int, length uint32) {
+func (l *lenModel) decode(posState uint32, rng, code uint32, in *input, i uint32) (r, c, n uint32, length uint32) {
 	var b uint32
 	var tree *[8]uint16
 	rng, code, b = bit(&l.choice, rng, code)
@@ -205,22 +239,28 @@ func (l *lenModel) decode(posState uint32, rng, code uint32, in []byte, i int) (
 		tree = &l.mid[posState&15]
 		length = 8
 	}
-	sym := uint32(1)
-	for sym < 8 {
-		rng, code, sym = treeBit(&tree[sym], rng, code, sym)
+	sym, v := uint32(1), uint32(tree[1])
+	for sym < 4 {
+		rng, code, b, v = treeBitAhead(&tree[sym], v, uint32(tree[2*sym]), uint32(tree[2*sym+1]), rng, code)
 		rng, code, i = norm(rng, code, in, i)
+		sym = 2*sym + b
 	}
+	rng, code, sym = treeBit(&tree[sym&7], rng, code, sym)
+	rng, code, i = norm(rng, code, in, i)
 	return rng, code, i, length + sym - 8 + minMatchLen
 }
 
 // distance decodes the distance, less one, of a match of the given length.
-func (m *model) distance(length uint32, rng, code uint32, in []byte, i int) (r, c uint32, n int, dist uint32) {
+func (m *model) distance(length uint32, rng, code uint32, in *input, i uint32) (r, c, n uint32, dist uint32) {
 	slots := &m.posSlot[min(length-minMatchLen, 3)]
-	sym := uint32(1)
-	for sym < 64 {
-		rng, code, sym = treeBit(&slots[sym], rng, code, sym)
+	sym, v, b := uint32(1), uint32(slots[1]), uint32(0)
+	for sym < 32 {
+		rng, code, b, v = treeBitAhead(&slots[sym], v, uint32(slots[2*sym]), uint32(slots[2*sym+1]), rng, code)
 		rng, code, i = norm(rng, code, in, i)
+		sym = 2*sym + b
 	}
+	rng, code, sym = treeBit(&slots[sym&63], rng, code, sym)
+	rng, code, i = norm(rng, code, in, i)
 	slot := sym - 64
 	if slot < 4 {
 		return rng, code, i, slot
@@ -237,13 +277,15 @@ func (m *model) distance(length uint32, rng, code uint32, in []byte, i int) (r, 
 		}
 		return rng, code, i, dist
 	}
-	var v uint32
+	v = 0
 	for k := nbits - 4; k > 0; k-- {
 		rng >>= 1
-		code -= rng
-		mask := -(code >> 31) // all ones for a 0 bit
-		code += rng & mask
-		v = 2*v + 1 + mask
+		next, b := code-rng, uint32(1)
+		if code < rng {
+			next, b = code, 0
+		}
+		code = next
+		v = 2*v + b
 		rng, code, i = norm(rng, code, in, i)
 	}
 	dist += v << 4
@@ -256,16 +298,14 @@ func (m *model) distance(length uint32, rng, code uint32, in []byte, i int) (r, 
 	return rng, code, i, dist
 }
 
-// decodeChunkGo decodes an LZMA chunk with size bytes of output to the window,
-// which must have room for them and copyStep bytes more. in must be followed by maxOpInput bytes of
-// padding within its capacity.
-func (d *lzmaDecoder) decodeChunkGo(in []byte, size int) error {
-	inEnd := len(in)
+// decodeChunk decodes the LZMA chunk in d.in[:inEnd] with size bytes of output to
+// the window, which must have room for them and copyStep bytes more.
+func (d *lzmaDecoder) decodeChunk(inEnd uint32, size int) error {
+	in := &d.in
 	if inEnd < 5 || in[0] != 0 {
 		return errCorrupt
 	}
-	in = in[:inEnd+maxOpInput]
-	rng, code, i := uint32(0xffffffff), binary.BigEndian.Uint32(in[1:]), 5
+	rng, code, i := uint32(0xffffffff), binary.BigEndian.Uint32(in[1:]), uint32(5)
 
 	m := &d.model
 	state := d.state

@@ -81,7 +81,7 @@ func (z *ZVM) GetInstalledVersions() ([]string, error) {
 	for _, key := range dir {
 		// bin, self and the dedupe store are ZVM's own directories, not
 		// Zig versions; see isReservedName.
-		if isReservedName(key.Name()) {
+		if isReservedName(key.Name()) || strings.HasPrefix(key.Name(), extractStagingPrefix) {
 			continue
 		}
 		if key.Type()&fs.ModeSymlink != 0 {

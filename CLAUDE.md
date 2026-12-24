@@ -46,7 +46,7 @@ deno task star-history   # regenerate the README star chart (token or gh auth lo
 **Core type:** `cli.ZVM` (in `cli/config.go`) holds `baseDir` (default `~/.zvm`) and `Settings`. Initialized via `Initialize()` which creates the directory structure and loads `~/.zvm/settings.json`.
 
 **Key flows:**
-- **Install** (`cli/install.go`): fetches version map → downloads tarball → verifies minisign signature + SHA256 → extracts to `~/.zvm/<version>/`. Most complex file (~600 lines). Handles mirrors, ZLS co-installation, and platform-specific extraction.
+- **Install** (`cli/install.go`): fetches version map → downloads tarball → verifies minisign signature + SHA256 → extracts to `~/.zvm/<version>/`. Most complex file (~600 lines). Handles mirrors, ZLS co-installation, and platform-specific extraction. `.tar.xz` archives go through the system `tar` and `xz` when both are on `PATH` (`cli/system_untar.go`); any failure there is logged at debug level and falls back to the built-in Go extractor.
 - **Use** (`cli/use.go`): switches active version by symlinking `~/.zvm/bin` → `~/.zvm/<version>` via `meta.Link()`.
 - **Upgrade** (`cli/upgrade.go`): self-upgrade from GitHub releases. Guarded by `!noAutoUpgrades` build tag.
 - **Sync** (`cli/sync.go`): reads `build.zig` for `//! zvm-lock: <version>` and switches to that version. (Note: `build.zig`, not `build.zig.zon` — `.minimum_zig_version` in `build.zig.zon` is a separate fallback used by `cli/use.go:ExtractMinimumZigVersion`.)

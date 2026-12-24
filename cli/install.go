@@ -827,8 +827,21 @@ func ExtractBundle(bundle, out string) error {
 	return fmt.Errorf("unknown format %v", extension)
 }
 
-// untarXZ extracts a .tar.xz file to the specified output directory.
+// untarXZ extracts a .tar.xz file to the specified output directory. It uses
+// the system's tar and xz when both are present, and the built-in extractor
+// when they are missing or fail for any reason.
 func untarXZ(in, out string) error {
+	start := time.Now()
+	if err := systemUntarXZ(in, out); err != nil {
+		log.Debug("system tar and xz not used; using the built-in extractor", "err", err)
+		return untarXZBuiltin(in, out)
+	}
+	log.Debug("extracted with system tar and xz", "duration", time.Since(start))
+	return nil
+}
+
+// untarXZBuiltin extracts a .tar.xz file without any external programs.
+func untarXZBuiltin(in, out string) error {
 	var timer time.Time
 	if meta.Debug {
 		timer = time.Now()
@@ -872,7 +885,7 @@ func untarXZ(in, out string) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := root.MkdirAll(target, header.FileInfo().Mode()&(^fs.ModeDir)); err != nil {
+			if err := root.MkdirAll(target, header.FileInfo().Mode().Perm()); err != nil {
 				return fmt.Errorf("failed to create directory: %w", err)
 			}
 
@@ -886,7 +899,7 @@ func untarXZ(in, out string) error {
 				return err
 			}
 
-			outFile, err := root.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode())
+			outFile, err := root.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode().Perm())
 			if err != nil {
 				return fmt.Errorf("failed to create file: %w", err)
 			}
@@ -897,6 +910,22 @@ func untarXZ(in, out string) error {
 				return fmt.Errorf("failed to write file content: %w", err)
 			}
 			outFile.Close()
+
+		case tar.TypeLink:
+			// Linkname is the path of an earlier entry in the archive.
+			source := filepath.Clean(header.Linkname)
+			if source == target {
+				continue
+			}
+			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
+				return fmt.Errorf("failed to create parent directory: %w", err)
+			}
+			if err := unlinkExisting(root, target); err != nil {
+				return err
+			}
+			if err := root.Link(source, target); err != nil {
+				return fmt.Errorf("failed to create hard link: %w", err)
+			}
 
 		case tar.TypeSymlink:
 			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
@@ -1048,26 +1077,11 @@ type installRequest struct {
 func ExtractInstall(input string) installRequest {
 	log.Debug("ExtractInstall", "input", input)
 	var req installRequest
-	colonIdx := strings.Index(input, ":")
-	atIdx := strings.Index(input, "@")
-
-	if colonIdx != -1 {
-		req.Site = input[:colonIdx]
-		if atIdx != -1 {
-			req.Package = input[colonIdx+1 : atIdx]
-			req.Version = input[atIdx+1:]
-		} else {
-			req.Package = input[colonIdx+1:]
-		}
-	} else {
-		if atIdx != -1 {
-			req.Package = input[:atIdx]
-			req.Version = input[atIdx+1:]
-		} else {
-			req.Package = input
-		}
+	// Only a ":" before the "@" separates a site; the version may hold one too.
+	req.Package, req.Version, _ = strings.Cut(input, "@")
+	if site, pkg, ok := strings.Cut(req.Package, ":"); ok {
+		req.Site, req.Package = site, pkg
 	}
-
 	return req
 }
 

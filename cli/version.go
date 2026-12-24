@@ -113,7 +113,10 @@ func cleanURL(url string) string {
 	}
 
 	// Replace multiple slashes with a single slash in the remaining part of the URL
-	cleanedPath := strings.ReplaceAll(url, "//", "/")
+	cleanedPath := url
+	for strings.Contains(cleanedPath, "//") {
+		cleanedPath = strings.ReplaceAll(cleanedPath, "//", "/")
+	}
 
 	// Reconstruct the URL with the protocol prefix
 	return prefix + cleanedPath

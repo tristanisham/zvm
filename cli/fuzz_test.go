@@ -32,24 +32,15 @@ import (
 //	go test ./cli -run '^$' -fuzz '^FuzzUnzipEntries$' -fuzztime 60s -fuzzminimizetime 20x
 //
 // The minimizer's default of 60s per input stalls the archive targets.
-// Inputs that hit a bug already known to exist are skipped so the fuzzer can
-// look past them. Set ZVM_FUZZ_STRICT=1 to report those too; when a bug is
-// fixed, delete its knownBug call.
-func knownBug(t *testing.T, description string) {
-	t.Helper()
-	if os.Getenv("ZVM_FUZZ_STRICT") == "" {
-		t.Skip("known bug: " + description)
-	}
-}
 
 func FuzzExtractInstall(f *testing.F) {
-	for _, s := range []string{"", "@", ":", "zig@0.12.0", "github:a/b@main", "zpm:zl:s@te@st"} {
+	for _, s := range []string{"", "@", ":", "zig@0.12.0", "github:a/b@main", "zpm:zl:s@te@st", "zig@x:y", "@:"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
 		at, colon := strings.Index(input, "@"), strings.Index(input, ":")
 		if at != -1 && at < colon {
-			knownBug(t, "ExtractInstall panics when '@' precedes ':'")
+			colon = -1 // part of the version
 		}
 		req := ExtractInstall(input)
 		got := req.Package
@@ -96,21 +87,12 @@ func FuzzParseMinimumZigVersion(f *testing.F) {
 func FuzzSync(f *testing.F) {
 	log.SetOutput(io.Discard)
 	f.Cleanup(func() { log.SetOutput(os.Stderr) })
-	for _, s := range []string{"//! zvm-lock: 0.0.1\n", "//! hello\n", "//!\n", "const x = 1;\n"} {
+	for _, s := range []string{"//! zvm-lock: 0.0.1\n", "//! hello\n", "//!\n", "//! zvm-lock\n", "const x = 1;\n"} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		for line := range strings.Lines(string(data)) {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "//!") && len(line) >= 3 && strings.EqualFold(strings.TrimSpace(line[3:]), "zvm-lock") {
-				knownBug(t, "Sync panics on a zvm-lock line without a colon")
-			}
-			if rest, ok := strings.CutPrefix(trimmed, "//!"); ok {
-				key, _, hasValue := strings.Cut(rest, ":")
-				if hasValue && strings.EqualFold(strings.TrimSpace(key), "zvm-lock") {
-					t.Skip("would reach Use, which prompts to install")
-				}
-			}
+		if _, ok := parseZvmLock(data); ok {
+			t.Skip("would reach Use, which prompts to install")
 		}
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "build.zig"), data, 0o644); err != nil {
@@ -204,16 +186,11 @@ func FuzzSettingValue(f *testing.F) {
 // CLAUDE.md requires to agree. Arguments are separated by newlines.
 func FuzzSilence(f *testing.F) {
 	for _, s := range []string{"--silent\nls", "--silent=auc\nls", "-silent", "--color\noff\n--silent\nls", "--color=off\nls\n--silent",
-		"--\n--silent", "--skill\n--silent=", "-", "--silent=bogus"} {
+		"--\n--silent", "--skill\n--silent=", "-", "--silent=bogus", " --silent \nls"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, joined string) {
 		args := strings.Split(joined, "\n")
-		for _, arg := range args {
-			if strings.TrimSpace(arg) != arg {
-				knownBug(t, "urfave/cli trims whitespace around arguments, parseSilence does not")
-			}
-		}
 		var got []string
 		var sub string
 		ran := false
@@ -276,13 +253,10 @@ func FuzzResolveVersionShorthand(f *testing.F) {
 }
 
 func FuzzCleanURL(f *testing.F) {
-	for _, s := range []string{"https://a.b//c", "http://a//b//c", "a//b", ""} {
+	for _, s := range []string{"https://a.b//c", "http://a//b//c", "a//b", "", "http://a///b////c"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		if strings.Contains(s, "///") {
-			knownBug(t, "cleanURL leaves '//' behind for runs of three or more slashes")
-		}
 		got := cleanURL(s)
 		rest := strings.TrimPrefix(strings.TrimPrefix(got, "https://"), "http://")
 		if strings.Contains(rest, "//") {
@@ -325,13 +299,10 @@ func FuzzVersionMap(f *testing.F) {
 }
 
 func FuzzAliases(f *testing.F) {
-	for _, s := range []string{``, `{}`, `{"a":"1.0.0"}`, `[]`, `{"a":1}`} {
+	for _, s := range []string{``, `{}`, `{"a":"1.0.0"}`, `[]`, `{"a":1}`, `null`} {
 		f.Add([]byte(s), "a")
 	}
 	f.Fuzz(func(t *testing.T, data []byte, key string) {
-		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
-			knownBug(t, "Alias panics when aliases.json holds null")
-		}
 		if key == "" || !utf8.ValidString(key) {
 			return
 		}
@@ -402,14 +373,11 @@ func FuzzPosixQuote(f *testing.F) {
 // FuzzPowerShellQuote models PowerShell's rule that ‘ ’ ‚ ‛ are
 // interchangeable with ' when delimiting a single-quoted string.
 func FuzzPowerShellQuote(f *testing.F) {
-	for _, s := range []string{"", `C:\Users\O'Brien`, "''"} {
+	for _, s := range []string{"", `C:\Users\O'Brien`, "''", "O\u2019Brien", "\u2018'\u201a\u201b"} {
 		f.Add(s)
 	}
 	const quotes = "'\u2018\u2019\u201a\u201b"
 	f.Fuzz(func(t *testing.T, s string) {
-		if strings.ContainsAny(s, quotes[1:]) {
-			knownBug(t, "psQuote does not escape typographic single quotes")
-		}
 		if !utf8.ValidString(s) {
 			return
 		}
@@ -434,13 +402,12 @@ func FuzzPowerShellQuote(f *testing.F) {
 }
 
 func FuzzFormatBytes(f *testing.F) {
-	for _, n := range []int64{0, 1023, 1024, -1024, 1 << 40, -1 << 63, 1<<63 - 1} {
+	for _, n := range []int64{0, 1023, 1024, -1024, 1 << 40, 1<<20 - 1, 1 - 1<<30, -1 << 63, 1<<63 - 1} {
 		f.Add(n)
 	}
 	f.Fuzz(func(t *testing.T, n int64) {
 		s := FormatBytes(n)
 		if strings.HasPrefix(strings.TrimPrefix(s, "-"), "1024.0 ") {
-			knownBug(t, "FormatBytes rounds up to 1024.0 instead of the next unit")
 			t.Errorf("FormatBytes(%d) = %q", n, s)
 		}
 	})
@@ -531,7 +498,16 @@ func xzCompress(data []byte) ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-func FuzzUntarXZEntries(f *testing.F) {
+// FuzzUntarXZEntries covers the built-in extractor, FuzzSystemUntarXZ the
+// system programs.
+func FuzzUntarXZEntries(f *testing.F) { fuzzUntarXZ(f, untarXZBuiltin) }
+
+func FuzzSystemUntarXZ(f *testing.F) {
+	skipWithoutSystemTar(f)
+	fuzzUntarXZ(f, systemUntarXZ)
+}
+
+func fuzzUntarXZ(f *testing.F, extract func(in, out string) error) {
 	addArchiveSeeds(f)
 	f.Fuzz(func(t *testing.T, n1, l1 string, t1 uint8, m1 uint32, n2, l2 string, t2 uint8, m2 uint32, data []byte) {
 		raw, err := buildTar(n1, l1, t1, m1, n2, l2, t2, m2, data)
@@ -547,7 +523,7 @@ func FuzzUntarXZEntries(f *testing.F) {
 		if err := os.WriteFile(in, archive, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_ = ExtractBundle(in, out)
+		_ = extract(in, out)
 		check()
 	})
 }
@@ -613,12 +589,12 @@ func FuzzExtractRaw(f *testing.F) {
 	f.Add(uint8(2), rawTar)
 
 	f.Fuzz(func(t *testing.T, kind uint8, data []byte) {
-		name := "in.zip"
+		name, extract := "in.zip", unzipSource
 		switch kind % 3 {
 		case 1:
-			name = "in.tar.xz"
+			name, extract = "in.tar.xz", untarXZBuiltin
 		case 2:
-			name = "in.tar.xz"
+			name, extract = "in.tar.xz", untarXZBuiltin
 			var err error
 			if data, err = xzCompress(data); err != nil {
 				t.Fatal(err)
@@ -629,7 +605,7 @@ func FuzzExtractRaw(f *testing.F) {
 		if err := os.WriteFile(in, data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_ = ExtractBundle(in, out)
+		_ = extract(in, out)
 		check()
 	})
 }

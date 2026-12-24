@@ -113,7 +113,7 @@ func (s *silenceValue) list() []string {
 func parseSilence(args []string) *silenceValue {
 	s := &silenceValue{}
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
+		arg := strings.TrimSpace(args[i]) // as urfave/cli does
 		switch {
 		case arg == "--":
 			return s
@@ -183,7 +183,7 @@ func UpgradeCheckDisabled(args []string) bool {
 // global flags and the value of --color.
 func Subcommand(args []string) string {
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
+		arg := strings.TrimSpace(args[i]) // as urfave/cli does
 		switch {
 		case arg == "--color" || arg == "-color":
 			i++ // skip its value

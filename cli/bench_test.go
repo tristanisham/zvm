@@ -22,7 +22,7 @@ import (
 //
 //	go test ./cli -run '^$' -bench . -benchmem -count 6
 //
-// Set ZVM_BENCH_ARCHIVE to a Zig .tar.xz or .zip to include real extraction.
+// Set ZVM_BENCH_ARCHIVE to a Zig .tar.xz to include real extraction.
 
 // benchBytes returns reproducible, moderately compressible data.
 func benchBytes(n int, seed uint64) []byte {
@@ -60,14 +60,14 @@ func BenchmarkHashFile(b *testing.B) {
 	}
 }
 
-func benchExtract(b *testing.B, archive string, size int64) {
+func benchExtract(b *testing.B, extract func(in, out string) error, archive string, size int64) {
 	b.Helper()
 	b.SetBytes(size)
 	b.ReportAllocs()
 	parent := b.TempDir()
 	for i := 0; b.Loop(); i++ {
 		out := filepath.Join(parent, fmt.Sprint(i))
-		if err := ExtractBundle(archive, out); err != nil {
+		if err := extract(archive, out); err != nil {
 			b.Fatal(err)
 		}
 		b.StopTimer()
@@ -95,7 +95,11 @@ func BenchmarkExtract(b *testing.B) {
 		if err := os.WriteFile(path, packed, 0o644); err != nil {
 			b.Fatal(err)
 		}
-		benchExtract(b, path, int64(len(data)))
+		b.Run("builtin", func(b *testing.B) { benchExtract(b, untarXZBuiltin, path, int64(len(data))) })
+		b.Run("system", func(b *testing.B) {
+			skipWithoutSystemTar(b)
+			benchExtract(b, systemUntarXZ, path, int64(len(data)))
+		})
 	})
 	b.Run("zip-8MiB", func(b *testing.B) {
 		var buf bytes.Buffer
@@ -114,7 +118,7 @@ func BenchmarkExtract(b *testing.B) {
 		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
 			b.Fatal(err)
 		}
-		benchExtract(b, path, int64(len(data)))
+		benchExtract(b, unzipSource, path, int64(len(data)))
 	})
 	if path := os.Getenv("ZVM_BENCH_ARCHIVE"); path != "" {
 		b.Run("real", func(b *testing.B) {
@@ -122,7 +126,11 @@ func BenchmarkExtract(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			benchExtract(b, path, info.Size())
+			b.Run("builtin", func(b *testing.B) { benchExtract(b, untarXZBuiltin, path, info.Size()) })
+			b.Run("system", func(b *testing.B) {
+				skipWithoutSystemTar(b)
+				benchExtract(b, systemUntarXZ, path, info.Size())
+			})
 		})
 	}
 }

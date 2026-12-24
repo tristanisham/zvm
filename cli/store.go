@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -601,5 +602,12 @@ func FormatBytes(n int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+	const units = "KMGTPE"
+	value := float64(n) / float64(div)
+	// A value just below the next unit would be printed as "1024.0".
+	if math.Abs(value) >= unit-0.05 && exp < len(units)-1 {
+		value /= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", value, units[exp])
 }

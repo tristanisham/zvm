@@ -33,7 +33,6 @@ import (
 	"github.com/jedisct1/go-minisign"
 	"github.com/schollz/progressbar/v3"
 	"github.com/tristanisham/zvm/cli/meta"
-	"github.com/ulikunitz/xz"
 
 	"github.com/charmbracelet/log"
 
@@ -855,7 +854,7 @@ func untarXZBuiltin(in, out string) error {
 
 	bufferedReader := bufio.NewReaderSize(file, 256*1024)
 
-	xzReader, err := xz.NewReader(bufferedReader)
+	xzReader, err := newXZReader(bufferedReader)
 	if err != nil {
 		return fmt.Errorf("failed to initalize xz reader %w", err)
 	}

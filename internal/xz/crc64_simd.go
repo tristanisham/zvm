@@ -1,4 +1,4 @@
-//go:build goexperiment.simd && amd64 && !purego
+//go:build goexperiment.simd && (amd64 || arm64) && !purego
 
 // Copyright 2026 Tristan Isham. All rights reserved.
 // Use of this source code is governed by the MIT
@@ -28,7 +28,7 @@ func xpow(n int) uint64 {
 var (
 	fold512  = [2]uint64{xpow(512 + 64 - 1), xpow(512 - 1)}
 	fold128  = [2]uint64{xpow(128 + 64 - 1), xpow(128 - 1)}
-	hasCLMUL = cpu.X86.HasAVX && cpu.X86.HasPCLMULQDQ
+	hasCLMUL = cpu.X86.HasAVX && cpu.X86.HasPCLMULQDQ || cpu.ARM64.HasPMULL
 )
 
 func updateCRC64(crc uint64, p []byte) uint64 {

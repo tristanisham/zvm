@@ -937,6 +937,12 @@ func untarXZBuiltin(in, out string) error {
 		}
 	}
 
+	// The tar reader stops at its end marker, before the last checksum and the
+	// footer. Read on, so that a damaged or truncated archive is an error.
+	if _, err := io.Copy(io.Discard, xzReader); err != nil {
+		return fmt.Errorf("failed to verify archive: %w", err)
+	}
+
 	if meta.Debug {
 		log.Debugf("untarXZ took %s", time.Since(timer))
 	}

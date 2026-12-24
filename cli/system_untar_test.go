@@ -7,6 +7,7 @@ package cli
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io/fs"
 	"os"
@@ -233,5 +234,59 @@ func TestBuiltinExtractorDropsSpecialModeBits(t *testing.T) {
 	}
 	if info.Mode()&fs.ModeSetuid != 0 {
 		t.Errorf("setuid bit kept: %s", info.Mode())
+	}
+}
+
+// TestUntarXZDamagedEnd damages what follows the tar end marker: the padding,
+// the checksum, the index and the footer.
+func TestUntarXZDamagedEnd(t *testing.T) {
+	raw, err := buildTar("zig/zig", "", 0, 0o755, "zig/lib", "", 1, 0o755, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// GNU tar pads with zeros. With enough of them, the tar reader stops well
+	// before the end of the compressed data.
+	good, err := xzCompress(append(raw, make([]byte, 64<<10)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Index size field, footer and an 8-byte CRC64 before the index.
+	indexSize := (int(binary.LittleEndian.Uint32(good[len(good)-8:])) + 1) * 4
+	checksum := len(good) - 12 - indexSize - 8
+	flip := func(i int) []byte {
+		b := bytes.Clone(good)
+		b[i] ^= 1
+		return b
+	}
+	tests := []struct {
+		name    string
+		data    []byte
+		wantErr bool
+	}{
+		{"intact", good, false},
+		{"wrong checksum", flip(checksum), true},
+		{"wrong index", flip(checksum + 9), true},
+		{"wrong footer", flip(len(good) - 1), true},
+		{"no checksum", good[:checksum], true},
+		// github.com/ulikunitz/xz accepts a file that ends right after a block.
+		// That is harmless here, as everything has been verified by then.
+		{"no footer", good[:len(good)-12], true},
+		{"last byte missing", good[:len(good)-1], true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "a.tar.xz")
+			if err := os.WriteFile(archive, tt.data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// untarXZ includes the fallback from the system programs.
+			if err := untarXZ(archive, filepath.Join(dir, "default")); (err != nil) != tt.wantErr {
+				t.Errorf("untarXZ: %v", err)
+			}
+			if err := untarXZBuiltin(archive, filepath.Join(dir, "builtin")); (err != nil) != tt.wantErr {
+				t.Errorf("untarXZBuiltin: %v", err)
+			}
+		})
 	}
 }

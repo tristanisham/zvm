@@ -32,18 +32,7 @@ func benchmarkData(b *testing.B) []byte {
 		rng.Read(data[i : i+16])
 		copy(data[i+16:i+64], "lib/std/zig/parse.zig\x00")
 	}
-	var buf bytes.Buffer
-	w, err := (legacy.WriterConfig{DictCap: 1 << 20, BlockSize: 512 << 10}).NewWriter(&buf)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if _, err := w.Write(data); err != nil {
-		b.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		b.Fatal(err)
-	}
-	return buf.Bytes()
+	return encode(b, legacy.WriterConfig{DictCap: 1 << 20, BlockSize: 512 << 10}, data)
 }
 
 // BenchmarkDecode measures reading through the XZ footer, excluding downloads,
@@ -65,4 +54,26 @@ func BenchmarkDecode(b *testing.B) {
 		}
 		b.SetBytes(n)
 	})
+
+	for _, tc := range []struct {
+		name     string
+		parallel bool
+	}{{"serial", false}, {"parallel", true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var n int64
+			for b.Loop() {
+				r, err := newReader(bytes.NewReader(data), int64(len(data)), tc.parallel)
+				if err != nil {
+					b.Fatal(err)
+				}
+				n, err = io.Copy(io.Discard, r)
+				r.Close()
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.SetBytes(n)
+		})
+	}
 }

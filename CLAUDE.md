@@ -51,6 +51,8 @@ deno task star-history   # regenerate the README star chart (token or gh auth lo
 - **Upgrade** (`cli/upgrade.go`): self-upgrade from GitHub releases. Guarded by `!noAutoUpgrades` build tag.
 - **Sync** (`cli/sync.go`): reads `build.zig` for `//! zvm-lock: <version>` and switches to that version. (Note: `build.zig`, not `build.zig.zon` — `.minimum_zig_version` in `build.zig.zon` is a separate fallback used by `cli/use.go:ExtractMinimumZigVersion`.)
 
+**`internal/xz`:** an xz decoder meant to replace `github.com/ulikunitz/xz` in the built-in extractor. Work in progress; nothing uses it yet. `decode_amd64.s` has the same loop as `decodeChunkGo` in `lzma.go`, which other platforms and `-tags purego` use, so change both together. `crc64_simd.go` is only built with `GOEXPERIMENT=simd`. Fuzz targets compare against `ulikunitz/xz`; for a benchmark, set `ZVM_BENCH_ARCHIVE` to an `.xz` file.
+
 **Platform abstraction:** `cli/meta/link_unix.go` and `cli/meta/link_win.go` abstract symlinks (Unix) vs junctions (Windows). Similarly `cli/fileperms_unix.go` / `cli/fileperms_win.go` for permission checks.
 
 **Version constant:** `cli/meta/version.go` — bump `VERSION` here for releases.

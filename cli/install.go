@@ -7,7 +7,6 @@ package cli
 import (
 	"archive/tar"
 	"archive/zip"
-	"bufio"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -33,7 +32,7 @@ import (
 	"github.com/jedisct1/go-minisign"
 	"github.com/schollz/progressbar/v3"
 	"github.com/tristanisham/zvm/cli/meta"
-	"github.com/ulikunitz/xz"
+	"github.com/tristanisham/zvm/internal/xz"
 
 	"github.com/charmbracelet/log"
 
@@ -840,14 +839,31 @@ func untarXZ(in, out string) error {
 	}
 	defer file.Close()
 
-	bufferedReader := bufio.NewReaderSize(file, 256*1024)
-
-	xzReader, err := xz.NewReader(bufferedReader)
+	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("failed to initalize xz reader %w", err)
+		return fmt.Errorf("failed to stat archive: %w", err)
 	}
+	r, err := xz.NewReader(file, info.Size())
+	if err != nil {
+		return fmt.Errorf("failed to initialize xz reader: %w", err)
+	}
+	defer r.Close()
 
-	tarReader := tar.NewReader(xzReader)
+	if err := extractTar(r, out); err != nil {
+		return err
+	}
+	if meta.Debug {
+		log.Debugf("untarXZ took %s", time.Since(timer))
+	}
+	return nil
+}
+
+func extractTar(r io.Reader, out string) error {
+	tarReader := tar.NewReader(r)
+	// Share one copy buffer across all members. Hide File.ReadFrom, which
+	// would otherwise allocate its own buffer for every small source file.
+	buf := make([]byte, 128<<10)
+	var dst struct{ io.Writer }
 
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
@@ -891,8 +907,8 @@ func untarXZ(in, out string) error {
 				return fmt.Errorf("failed to create file: %w", err)
 			}
 
-			// Copy contents streaming from the tar reader
-			if _, err := io.Copy(outFile, tarReader); err != nil {
+			dst.Writer = outFile
+			if _, err := io.CopyBuffer(&dst, tarReader, buf); err != nil {
 				outFile.Close()
 				return fmt.Errorf("failed to write file content: %w", err)
 			}
@@ -909,8 +925,10 @@ func untarXZ(in, out string) error {
 		}
 	}
 
-	if meta.Debug {
-		log.Debugf("untarXZ took %s", time.Since(timer))
+	// tar stops at its end markers before the XZ reader necessarily
+	// reaches the final block check. Never report success before that check.
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return fmt.Errorf("failed to finish xz archive: %w", err)
 	}
 	return nil
 }

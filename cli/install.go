@@ -273,15 +273,21 @@ func (z *ZVM) InstallKeepingMaster(version string, keepAs string, options Instal
 	}
 	defer unlock()
 
-	if err := ExtractBundle(tempPath, z.baseDir); err != nil {
-		log.Fatal(err)
+	staging, err := z.newExtractDir()
+	if err != nil {
+		return version, err
 	}
+	defer os.RemoveAll(staging)
 
+	unpacked := filepath.Join(staging, "new")
+	if err := ExtractBundle(tempPath, unpacked); err != nil {
+		return version, fmt.Errorf("%w: %w", ErrExtractFail, err)
+	}
 	tarName := strings.TrimSuffix(tarFileName, ".tar.xz")
 	tarName = strings.TrimSuffix(tarName, ".zip")
-
-	if tarName == "" {
-		tarName = version
+	source, err := archiveRoot(unpacked, tarName)
+	if err != nil {
+		return version, fmt.Errorf("%w: %w", ErrExtractFail, err)
 	}
 
 	if kept != nil {
@@ -290,30 +296,8 @@ func (z *ZVM) InstallKeepingMaster(version string, keepAs string, options Instal
 		}
 	}
 
-	if err := os.Rename(filepath.Join(z.baseDir, tarName), filepath.Join(z.baseDir, version)); err != nil {
-		if _, err := os.Stat(filepath.Join(z.baseDir, version)); err == nil {
-			// Room here to make the backup file.
-			log.Debug("removing", "path", filepath.Join(z.baseDir, version))
-			if err := os.RemoveAll(filepath.Join(z.baseDir, version)); err != nil {
-				log.Fatal(err)
-			} else {
-				oldName := filepath.Join(z.baseDir, tarName)
-				newName := filepath.Join(z.baseDir, version)
-				log.Debug("renaming", "old", oldName, "new", newName, "identical", oldName == newName)
-				if oldName != newName {
-					if err := os.Rename(oldName, newName); err != nil {
-						log.Fatal(clr.Yellow(err))
-					}
-				}
-
-			}
-
-		}
-	}
-
-	// This removes the extra download
-	if err := os.RemoveAll(filepath.Join(z.baseDir, tarName)); err != nil {
-		log.Warn(err)
+	if err := replaceDir(source, filepath.Join(z.baseDir, version), filepath.Join(staging, "old")); err != nil {
+		return version, err
 	}
 
 	if !options.SkipUse {
@@ -500,6 +484,11 @@ func (z *ZVM) InstallZls(requestedVersion string, compatMode string, force bool,
 
 	// make sure dir exists
 	installDir := filepath.Join(z.baseDir, requestedVersion)
+	if _, err := os.Stat(installDir); errors.Is(err, fs.ErrNotExist) {
+		// An empty directory would be listed as a version. Remove does nothing
+		// to one that holds ZLS.
+		defer os.Remove(installDir)
+	}
 	err := os.MkdirAll(installDir, 0755)
 	if err != nil {
 		return err
@@ -625,14 +614,14 @@ func (z *ZVM) InstallZls(requestedVersion string, compatMode string, force bool,
 	}
 	defer unlock()
 
-	zlsTempDir, err := os.MkdirTemp(z.baseDir, "zls-*")
+	zlsTempDir, err := z.newExtractDir()
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(zlsTempDir)
 
 	if err := ExtractBundle(tempDir.Name(), zlsTempDir); err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("%w: %w", ErrExtractFail, err)
 	}
 
 	zlsPath, err := findZlsExecutable(zlsTempDir)
@@ -803,6 +792,62 @@ func zigSystemKeys(arch string, osName string) []string {
 		keys = append(keys, "i386-"+osName)
 	}
 	return keys
+}
+
+// extractDirPrefix names the directories archives are extracted into before
+// their contents are moved into place. See isReservedName.
+const extractDirPrefix = ".zvm-extract-"
+
+// newExtractDir creates a directory to extract an archive into. It is on the
+// same filesystem as the installed versions, so what it holds can be renamed
+// into place. The caller must hold the store lock and remove the directory.
+// Those left behind by a killed zvm are removed here.
+func (z *ZVM) newExtractDir() (string, error) {
+	entries, err := os.ReadDir(z.baseDir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), extractDirPrefix) {
+			if err := os.RemoveAll(filepath.Join(z.baseDir, entry.Name())); err != nil {
+				log.Debug("could not remove an old extraction", "name", entry.Name(), "err", err)
+			}
+		}
+	}
+	return os.MkdirTemp(z.baseDir, extractDirPrefix+"*")
+}
+
+// archiveRoot returns the top-level directory of the archive extracted to dir.
+// It is normally called name, after the archive. Other names are accepted when
+// there is nothing else in dir.
+func archiveRoot(dir, name string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && (entry.Name() == name || len(entries) == 1) {
+			return filepath.Join(dir, entry.Name()), nil
+		}
+	}
+	return "", fmt.Errorf("archive has no top-level directory %q", name)
+}
+
+// replaceDir renames source to target. An existing target is first moved to
+// backup, and back if source cannot be renamed.
+func replaceDir(source, target, backup string) error {
+	err := os.Rename(target, backup)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	hadTarget := err == nil
+	if err := os.Rename(source, target); err != nil {
+		if hadTarget {
+			err = errors.Join(err, os.Rename(backup, target))
+		}
+		return err
+	}
+	return nil
 }
 
 // ExtractBundle extracts a compressed bundle (zip, tar.xz) to the specified output directory.

@@ -59,11 +59,12 @@ const (
 func isReservedName(name string) bool {
 	// Case-insensitive, like checkReservedVersion: on macOS and Windows
 	// "STORE" names the same directory as "store".
-	switch strings.ToLower(name) {
+	name = strings.ToLower(name)
+	switch name {
 	case "bin", "self", "settings.json", storeDirName:
 		return true
 	}
-	return false
+	return strings.HasPrefix(name, extractDirPrefix)
 }
 
 // fileID identifies a file on disk independently of its path (device + inode

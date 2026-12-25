@@ -5,13 +5,9 @@
 package cli
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-
-	"github.com/charmbracelet/log"
 )
 
 // Sync parses the build.zig file in the current directory to find a "zvm-lock" configuration
@@ -27,39 +23,18 @@ func (z *ZVM) Sync() error {
 		return fmt.Errorf("build.zig not found in %q", buildZigPath)
 	}
 
-	buildFile, err := os.Open(buildZigPath)
+	data, err := os.ReadFile(buildZigPath)
 	if err != nil {
 		return fmt.Errorf("error opening build.zig: %w", err)
 	}
-	defer buildFile.Close()
 
-	scanner := bufio.NewScanner(buildFile)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		if !strings.HasPrefix(strings.TrimSpace(line), "//!") {
-			continue
-		}
-
-		variable := line[3:]
-		variablePieces := strings.Split(strings.TrimSpace(variable), ":")
-		if len(variablePieces) > 2 {
-			return fmt.Errorf("improper config variable formatting: %q. Should be key: value", variablePieces)
-		}
-
-		switch strings.ToLower(strings.TrimSpace(variablePieces[0])) {
-		case "zvm-lock":
-			val := strings.TrimSpace(variablePieces[1])
-			if _, err := z.Use(val); err != nil {
-				return err
-			}
-		}
+	version, malformed := scanZvmLock(data)
+	if malformed != "" {
+		return fmt.Errorf("%w: improper zvm-lock line %q in build.zig: should be `//! zvm-lock: <version>`", ErrInvalidInput, malformed)
 	}
-
-	if scanErr := scanner.Err(); scanErr != nil {
-		log.Debug("Scanner error", "err", scanErr)
+	if version == "" {
+		return nil
 	}
-
-	return nil
+	_, err = z.Use(version)
+	return err
 }

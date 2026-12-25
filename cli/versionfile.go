@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"io/fs"
@@ -81,30 +80,40 @@ func versionSourceIn(dir string) (VersionSource, bool) {
 	return VersionSource{}, false
 }
 
-// parseZvmLock returns the version from the first `//! zvm-lock: <version>`
-// line in a build.zig file. It uses the same key/value form as Sync.
+// parseZvmLock returns the version from the first well-formed
+// `//! zvm-lock: <version>` line in a build.zig file.
 func parseZvmLock(data []byte) (string, bool) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	version, _ := scanZvmLock(data)
+	return version, version != ""
+}
+
+// scanZvmLock returns the version from the first well-formed zvm-lock line.
+// When there is none, malformed holds the first zvm-lock line without a
+// usable version, if any.
+func scanZvmLock(data []byte) (version, malformed string) {
+	for raw := range bytes.Lines(data) {
+		line := string(bytes.TrimSpace(raw))
 		rest, found := strings.CutPrefix(line, "//!")
 		if !found {
 			continue
 		}
 
-		key, value, found := strings.Cut(rest, ":")
-		if !found || !strings.EqualFold(strings.TrimSpace(key), versionKeyLock) {
+		key, value, _ := strings.Cut(rest, ":")
+		if !strings.EqualFold(strings.TrimSpace(key), versionKeyLock) {
 			continue
 		}
 
 		value = strings.TrimPrefix(strings.TrimSpace(value), "v")
 		if value == "" || strings.ContainsAny(value, " \t:") {
 			log.Debug("ignoring malformed zvm-lock", "line", line)
+			if malformed == "" {
+				malformed = line
+			}
 			continue
 		}
-		return value, true
+		return value, ""
 	}
-	return "", false
+	return "", malformed
 }
 
 // parseMinimumZigVersion returns the `.minimum_zig_version` value from a

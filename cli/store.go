@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -58,11 +59,12 @@ const (
 func isReservedName(name string) bool {
 	// Case-insensitive, like checkReservedVersion: on macOS and Windows
 	// "STORE" names the same directory as "store".
-	switch strings.ToLower(name) {
+	name = strings.ToLower(name)
+	switch name {
 	case "bin", "self", "settings.json", storeDirName:
 		return true
 	}
-	return false
+	return strings.HasPrefix(name, extractDirPrefix)
 }
 
 // fileID identifies a file on disk independently of its path (device + inode
@@ -601,5 +603,12 @@ func FormatBytes(n int64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+	const units = "KMGTPE"
+	value := float64(n) / float64(div)
+	// A value just below the next unit would be printed as "1024.0".
+	if math.Abs(value) >= unit-0.05 && exp < len(units)-1 {
+		value /= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", value, units[exp])
 }

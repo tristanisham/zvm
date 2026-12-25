@@ -18,15 +18,6 @@ import (
 	"testing"
 )
 
-func skipWithoutSystemTar(tb testing.TB) {
-	tb.Helper()
-	for _, name := range []string{"tar", "xz"} {
-		if _, err := exec.LookPath(name); err != nil {
-			tb.Skipf("%s not available", name)
-		}
-	}
-}
-
 // writeTestTarXZ writes headers to a .tar.xz file. Regular files contain
 // their own name.
 func writeTestTarXZ(t *testing.T, headers ...tar.Header) string {
@@ -105,127 +96,63 @@ func describeTree(t *testing.T, dir string) string {
 	return b.String()
 }
 
-func TestSystemAndBuiltinExtractorsAgree(t *testing.T) {
-	skipWithoutSystemTar(t)
+// TestUntarXZMatchesSystemTar compares the extracted files with those of the
+// system's tar, which is only used here.
+func TestUntarXZMatchesSystemTar(t *testing.T) {
+	for _, name := range []string{"tar", "xz"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skipf("%s not available", name)
+		}
+	}
 	archive := zigLikeArchive(t)
-	system, builtin := filepath.Join(t.TempDir(), "s"), filepath.Join(t.TempDir(), "b")
-	if err := systemUntarXZ(archive, system); err != nil {
+	system, zvm := t.TempDir(), t.TempDir()
+	if out, err := exec.Command("tar", "-xJf", archive, "-C", system, "--no-same-owner").CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v: %s", err, out)
+	}
+	if err := untarXZ(archive, zvm); err != nil {
 		t.Fatal(err)
 	}
-	if err := untarXZBuiltin(archive, builtin); err != nil {
-		t.Fatal(err)
-	}
-	got, want := describeTree(t, system), describeTree(t, builtin)
+	got, want := describeTree(t, zvm), describeTree(t, system)
 	if got != want {
-		t.Errorf("system tar extracted:\n%s\nbuilt-in extracted:\n%s", got, want)
+		t.Errorf("extracted:\n%s\nsystem tar:\n%s", got, want)
 	}
-	if !strings.Contains(want, `hard -rwxr-xr-x "zig-1/zig"`) && runtime.GOOS != "windows" {
-		t.Errorf("hard link missing:\n%s", want)
+	if !strings.Contains(got, `hard -rwxr-xr-x "zig-1/zig"`) && runtime.GOOS != "windows" {
+		t.Errorf("hard link missing:\n%s", got)
 	}
 }
 
-// TestUntarXZFallsBack replaces tar and xz with programs that are missing or
-// misbehave, and expects the built-in extractor's result every time.
-func TestUntarXZFallsBack(t *testing.T) {
+// TestUntarXZRunsNoPrograms puts a tar and an xz on PATH that leave a mark.
+func TestUntarXZRunsNoPrograms(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-ins are shell scripts")
 	}
-	const drain, junk = "cat >/dev/null\n", "echo junk > junk\n"
-	tests := []struct {
-		name, tar, xz string // script bodies; empty means not installed
-	}{
-		{"neither installed", "", ""},
-		{"no tar", "", "exit 0"},
-		{"no xz", "exit 0", ""},
-		{"tar fails after writing", drain + junk + "exit 2", "echo x"},
-		{"tar exits early", "exit 1", "while echo xxxxxxxxxxxxxxxx; do :; done"},
-		{"xz fails", drain + junk, "exit 1"},
-		{"nothing extracted", drain, "echo x"},
-		{"pipe extracted", drain + "mkfifo p", "echo x"},
-		{"setuid extracted", drain + junk + "chmod 4755 junk", "echo x"},
-		{"name collision", drain + "mkdir existing; echo bad > existing/bad", "echo x"},
+	bin := t.TempDir()
+	mark := filepath.Join(bin, "ran")
+	for _, name := range []string{"tar", "xz"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n: >'"+mark+"'\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	archive := zigLikeArchive(t)
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			bin := t.TempDir()
-			for _, tool := range []string{"cat", "mkfifo", "chmod", "mkdir"} {
-				if path, err := exec.LookPath(tool); err == nil {
-					if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			for name, body := range map[string]string{"tar": tt.tar, "xz": tt.xz} {
-				if body == "" {
-					continue
-				}
-				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv("PATH", bin)
-
-			got, want := t.TempDir(), t.TempDir()
-			for _, dir := range []string{got, want} {
-				if err := os.Mkdir(filepath.Join(dir, "existing"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := systemUntarXZ(archive, got); err == nil {
-				t.Fatal("systemUntarXZ succeeded; the fallback is not being tested")
-			}
-			if err := untarXZ(archive, got); err != nil {
-				t.Fatal(err)
-			}
-			if err := untarXZBuiltin(archive, want); err != nil {
-				t.Fatal(err)
-			}
-			if g, w := describeTree(t, got), describeTree(t, want); g != w {
-				t.Errorf("got:\n%s\nwant:\n%s", g, w)
-			}
-		})
-	}
-}
-
-func TestSystemUntarXZIgnoresUserOptions(t *testing.T) {
-	skipWithoutSystemTar(t)
-	t.Setenv("TAR_OPTIONS", "--strip-components=1")
-	t.Setenv("XZ_OPT", "--bogus-option")
+	t.Setenv("PATH", bin)
 	out := t.TempDir()
-	if err := systemUntarXZ(zigLikeArchive(t), out); err != nil {
+	if err := untarXZ(zigLikeArchive(t), out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "zig-1", "zig")); err != nil {
 		t.Error(err)
 	}
-}
-
-func TestStaleStagingDirectory(t *testing.T) {
-	skipWithoutSystemTar(t)
-	z := &ZVM{baseDir: t.TempDir()}
-	stale := filepath.Join(z.baseDir, extractStagingPrefix+"old")
-	if err := os.Mkdir(stale, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if versions, err := z.GetInstalledVersions(); err != nil || len(versions) != 0 {
-		t.Errorf("GetInstalledVersions() = %q, %v; want none", versions, err)
-	}
-	if err := systemUntarXZ(zigLikeArchive(t), z.baseDir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
-		t.Errorf("stale staging directory was kept: %v", err)
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Errorf("an external program was run: %v", err)
 	}
 }
 
-func TestBuiltinExtractorDropsSpecialModeBits(t *testing.T) {
+func TestUntarXZDropsSpecialModeBits(t *testing.T) {
 	archive := writeTestTarXZ(t,
 		tar.Header{Name: "d/", Typeflag: tar.TypeDir, Mode: 0o1755},
 		tar.Header{Name: "d/f", Typeflag: tar.TypeReg, Mode: 0o4755},
 	)
 	out := t.TempDir()
-	if err := untarXZBuiltin(archive, out); err != nil {
+	if err := untarXZ(archive, out); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(out, "d", "f"))
@@ -279,12 +206,8 @@ func TestUntarXZDamagedEnd(t *testing.T) {
 			if err := os.WriteFile(archive, tt.data, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			// untarXZ includes the fallback from the system programs.
-			if err := untarXZ(archive, filepath.Join(dir, "default")); (err != nil) != tt.wantErr {
+			if err := untarXZ(archive, filepath.Join(dir, "out")); (err != nil) != tt.wantErr {
 				t.Errorf("untarXZ: %v", err)
-			}
-			if err := untarXZBuiltin(archive, filepath.Join(dir, "builtin")); (err != nil) != tt.wantErr {
-				t.Errorf("untarXZBuiltin: %v", err)
 			}
 		})
 	}

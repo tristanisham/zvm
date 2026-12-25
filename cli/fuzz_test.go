@@ -498,16 +498,7 @@ func xzCompress(data []byte) ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-// FuzzUntarXZEntries covers the built-in extractor, FuzzSystemUntarXZ the
-// system programs.
-func FuzzUntarXZEntries(f *testing.F) { fuzzUntarXZ(f, untarXZBuiltin) }
-
-func FuzzSystemUntarXZ(f *testing.F) {
-	skipWithoutSystemTar(f)
-	fuzzUntarXZ(f, systemUntarXZ)
-}
-
-func fuzzUntarXZ(f *testing.F, extract func(in, out string) error) {
+func FuzzUntarXZEntries(f *testing.F) {
 	addArchiveSeeds(f)
 	f.Fuzz(func(t *testing.T, n1, l1 string, t1 uint8, m1 uint32, n2, l2 string, t2 uint8, m2 uint32, data []byte) {
 		raw, err := buildTar(n1, l1, t1, m1, n2, l2, t2, m2, data)
@@ -523,7 +514,7 @@ func fuzzUntarXZ(f *testing.F, extract func(in, out string) error) {
 		if err := os.WriteFile(in, archive, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_ = extract(in, out)
+		_ = untarXZ(in, out)
 		check()
 	})
 }
@@ -592,9 +583,9 @@ func FuzzExtractRaw(f *testing.F) {
 		name, extract := "in.zip", unzipSource
 		switch kind % 3 {
 		case 1:
-			name, extract = "in.tar.xz", untarXZBuiltin
+			name, extract = "in.tar.xz", untarXZ
 		case 2:
-			name, extract = "in.tar.xz", untarXZBuiltin
+			name, extract = "in.tar.xz", untarXZ
 			var err error
 			if data, err = xzCompress(data); err != nil {
 				t.Fatal(err)

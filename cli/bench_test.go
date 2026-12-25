@@ -95,11 +95,7 @@ func BenchmarkExtract(b *testing.B) {
 		if err := os.WriteFile(path, packed, 0o644); err != nil {
 			b.Fatal(err)
 		}
-		b.Run("builtin", func(b *testing.B) { benchExtract(b, untarXZBuiltin, path, int64(len(data))) })
-		b.Run("system", func(b *testing.B) {
-			skipWithoutSystemTar(b)
-			benchExtract(b, systemUntarXZ, path, int64(len(data)))
-		})
+		benchExtract(b, untarXZ, path, int64(len(data)))
 	})
 	b.Run("zip-8MiB", func(b *testing.B) {
 		var buf bytes.Buffer
@@ -126,11 +122,7 @@ func BenchmarkExtract(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			b.Run("builtin", func(b *testing.B) { benchExtract(b, untarXZBuiltin, path, info.Size()) })
-			b.Run("system", func(b *testing.B) {
-				skipWithoutSystemTar(b)
-				benchExtract(b, systemUntarXZ, path, info.Size())
-			})
+			benchExtract(b, untarXZ, path, info.Size())
 		})
 	}
 }

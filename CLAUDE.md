@@ -46,12 +46,12 @@ deno task star-history   # regenerate the README star chart (token or gh auth lo
 **Core type:** `cli.ZVM` (in `cli/config.go`) holds `baseDir` (default `~/.zvm`) and `Settings`. Initialized via `Initialize()` which creates the directory structure and loads `~/.zvm/settings.json`.
 
 **Key flows:**
-- **Install** (`cli/install.go`): fetches version map → downloads tarball → verifies minisign signature + SHA256 → extracts to `~/.zvm/<version>/`. Most complex file (~600 lines). Handles mirrors, ZLS co-installation, and platform-specific extraction. `.tar.xz` archives go through the system `tar` and `xz` when both are on `PATH` (`cli/system_untar.go`); any failure there is logged at debug level and falls back to the built-in Go extractor.
+- **Install** (`cli/install.go`): fetches version map → downloads tarball → verifies minisign signature + SHA256 → extracts to `~/.zvm/<version>/`. Most complex file (~600 lines). Handles mirrors, ZLS co-installation, and platform-specific extraction. `.tar.xz` archives are extracted in Go with `internal/xz`; no external programs are run.
 - **Use** (`cli/use.go`): switches active version by symlinking `~/.zvm/bin` → `~/.zvm/<version>` via `meta.Link()`.
 - **Upgrade** (`cli/upgrade.go`): self-upgrade from GitHub releases. Guarded by `!noAutoUpgrades` build tag.
 - **Sync** (`cli/sync.go`): reads `build.zig` for `//! zvm-lock: <version>` and switches to that version. (Note: `build.zig`, not `build.zig.zon` — `.minimum_zig_version` in `build.zig.zon` is a separate fallback used by `cli/use.go:ExtractMinimumZigVersion`.)
 
-**`internal/xz`:** the xz decoder of the built-in extractor, in plain Go: no cgo and no assembly. It supports only LZMA2, which Zig and ZLS archives use. The hot loops in `lzma.go` depend on the compiler emitting conditional moves and eliding bounds checks, so benchmark any change (`ZVM_BENCH_ARCHIVE=<file.tar.xz> go test ./internal/xz -run '^$' -bench .`). `crc64_simd.go` is only built with `GOEXPERIMENT=simd`. `github.com/ulikunitz/xz` is a test dependency: the encoder and the reference for fuzzing.
+**`internal/xz`:** the xz decoder used for `.tar.xz` archives, in plain Go: no cgo and no assembly. It supports only LZMA2, which Zig and ZLS archives use. The hot loops in `lzma.go` depend on the compiler emitting conditional moves and eliding bounds checks, so benchmark any change (`ZVM_BENCH_ARCHIVE=<file.tar.xz> go test ./internal/xz -run '^$' -bench .`). `crc64_simd.go` is only built with `GOEXPERIMENT=simd`. `github.com/ulikunitz/xz` is a test dependency: the encoder and the reference for fuzzing.
 
 **Platform abstraction:** `cli/meta/link_unix.go` and `cli/meta/link_win.go` abstract symlinks (Unix) vs junctions (Windows). Similarly `cli/fileperms_unix.go` / `cli/fileperms_win.go` for permission checks.
 

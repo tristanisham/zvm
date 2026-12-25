@@ -827,21 +827,9 @@ func ExtractBundle(bundle, out string) error {
 	return fmt.Errorf("unknown format %v", extension)
 }
 
-// untarXZ extracts a .tar.xz file to the specified output directory. It uses
-// the system's tar and xz when both are present, and the built-in extractor
-// when they are missing or fail for any reason.
+// untarXZ extracts a .tar.xz file to the specified output directory. It runs no
+// external programs.
 func untarXZ(in, out string) error {
-	start := time.Now()
-	if err := systemUntarXZ(in, out); err != nil {
-		log.Debug("system tar and xz not used; using the built-in extractor", "err", err)
-		return untarXZBuiltin(in, out)
-	}
-	log.Debug("extracted with system tar and xz", "duration", time.Since(start))
-	return nil
-}
-
-// untarXZBuiltin extracts a .tar.xz file without any external programs.
-func untarXZBuiltin(in, out string) error {
 	var timer time.Time
 	if meta.Debug {
 		timer = time.Now()

@@ -347,6 +347,10 @@ func getLatestGitHubRelease(owner, repo string) (*GithubRelease, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch latest GitHub release: unexpected status code %d", resp.StatusCode)
+	}
+
 	var release GithubRelease
 	err = json.NewDecoder(resp.Body).Decode(&release)
 	if err != nil {

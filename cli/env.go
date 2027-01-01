@@ -149,9 +149,19 @@ func fishQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `\'`) + "'"
 }
 
-// psQuote single-quotes s for PowerShell, where ' is escaped by doubling.
+// psQuoteEscaper doubles every character PowerShell accepts as a single quote,
+// which includes the typographic ones (U+2018 to U+201B).
+var psQuoteEscaper = strings.NewReplacer(
+	"'", "''",
+	"\u2018", "\u2018\u2018",
+	"\u2019", "\u2019\u2019",
+	"\u201a", "\u201a\u201a",
+	"\u201b", "\u201b\u201b",
+)
+
+// psQuote single-quotes s for PowerShell, where a quote is escaped by doubling.
 func psQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return "'" + psQuoteEscaper.Replace(s) + "'"
 }
 
 // UseOnCd is run by the --use-on-cd hook after every directory change. It

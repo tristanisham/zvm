@@ -188,6 +188,10 @@ func (z *ZVM) readAliases() (map[string]string, error) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrBadDatabase, z.aliasPath(), err)
 	}
 
+	if aliases == nil { // the file holds JSON null
+		aliases = map[string]string{}
+	}
+
 	return aliases, nil
 }
 

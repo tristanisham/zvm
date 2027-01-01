@@ -25,6 +25,8 @@ var (
 	ErrInvalidInput = errors.New("invalid input")
 	// ErrDownloadFail is returned when fetching Zig, or constructing a target URL to fetch Zig, fails.
 	ErrDownloadFail = errors.New("failed to download Zig")
+	// ErrExtractFail is returned when a downloaded archive cannot be unpacked.
+	ErrExtractFail = errors.New("failed to extract archive")
 	// ErrNoZlsVersion is returned when the ZLS release worker returns an error or no version is found.
 	ErrNoZlsVersion = errors.New("zls release worker returned error")
 	// ErrMissingVersionInfo is returned when version information is missing from the API response.

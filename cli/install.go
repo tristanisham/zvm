@@ -33,7 +33,7 @@ import (
 	"github.com/jedisct1/go-minisign"
 	"github.com/schollz/progressbar/v3"
 	"github.com/tristanisham/zvm/cli/meta"
-	"github.com/ulikunitz/xz"
+	"github.com/tristanisham/zvm/internal/xz"
 
 	"github.com/charmbracelet/log"
 
@@ -273,15 +273,21 @@ func (z *ZVM) InstallKeepingMaster(version string, keepAs string, options Instal
 	}
 	defer unlock()
 
-	if err := ExtractBundle(tempPath, z.baseDir); err != nil {
-		log.Fatal(err)
+	staging, err := z.newExtractDir()
+	if err != nil {
+		return version, err
 	}
+	defer os.RemoveAll(staging)
 
+	unpacked := filepath.Join(staging, "new")
+	if err := ExtractBundle(tempPath, unpacked); err != nil {
+		return version, fmt.Errorf("%w: %w", ErrExtractFail, err)
+	}
 	tarName := strings.TrimSuffix(tarFileName, ".tar.xz")
 	tarName = strings.TrimSuffix(tarName, ".zip")
-
-	if tarName == "" {
-		tarName = version
+	source, err := archiveRoot(unpacked, tarName)
+	if err != nil {
+		return version, fmt.Errorf("%w: %w", ErrExtractFail, err)
 	}
 
 	if kept != nil {
@@ -290,30 +296,8 @@ func (z *ZVM) InstallKeepingMaster(version string, keepAs string, options Instal
 		}
 	}
 
-	if err := os.Rename(filepath.Join(z.baseDir, tarName), filepath.Join(z.baseDir, version)); err != nil {
-		if _, err := os.Stat(filepath.Join(z.baseDir, version)); err == nil {
-			// Room here to make the backup file.
-			log.Debug("removing", "path", filepath.Join(z.baseDir, version))
-			if err := os.RemoveAll(filepath.Join(z.baseDir, version)); err != nil {
-				log.Fatal(err)
-			} else {
-				oldName := filepath.Join(z.baseDir, tarName)
-				newName := filepath.Join(z.baseDir, version)
-				log.Debug("renaming", "old", oldName, "new", newName, "identical", oldName == newName)
-				if oldName != newName {
-					if err := os.Rename(oldName, newName); err != nil {
-						log.Fatal(clr.Yellow(err))
-					}
-				}
-
-			}
-
-		}
-	}
-
-	// This removes the extra download
-	if err := os.RemoveAll(filepath.Join(z.baseDir, tarName)); err != nil {
-		log.Warn(err)
+	if err := replaceDir(source, filepath.Join(z.baseDir, version), filepath.Join(staging, "old")); err != nil {
+		return version, err
 	}
 
 	if !options.SkipUse {
@@ -500,6 +484,11 @@ func (z *ZVM) InstallZls(requestedVersion string, compatMode string, force bool,
 
 	// make sure dir exists
 	installDir := filepath.Join(z.baseDir, requestedVersion)
+	if _, err := os.Stat(installDir); errors.Is(err, fs.ErrNotExist) {
+		// An empty directory would be listed as a version. Remove does nothing
+		// to one that holds ZLS.
+		defer os.Remove(installDir)
+	}
 	err := os.MkdirAll(installDir, 0755)
 	if err != nil {
 		return err
@@ -625,14 +614,14 @@ func (z *ZVM) InstallZls(requestedVersion string, compatMode string, force bool,
 	}
 	defer unlock()
 
-	zlsTempDir, err := os.MkdirTemp(z.baseDir, "zls-*")
+	zlsTempDir, err := z.newExtractDir()
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(zlsTempDir)
 
 	if err := ExtractBundle(tempDir.Name(), zlsTempDir); err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("%w: %w", ErrExtractFail, err)
 	}
 
 	zlsPath, err := findZlsExecutable(zlsTempDir)
@@ -805,6 +794,62 @@ func zigSystemKeys(arch string, osName string) []string {
 	return keys
 }
 
+// extractDirPrefix names the directories archives are extracted into before
+// their contents are moved into place. See isReservedName.
+const extractDirPrefix = ".zvm-extract-"
+
+// newExtractDir creates a directory to extract an archive into. It is on the
+// same filesystem as the installed versions, so what it holds can be renamed
+// into place. The caller must hold the store lock and remove the directory.
+// Those left behind by a killed zvm are removed here.
+func (z *ZVM) newExtractDir() (string, error) {
+	entries, err := os.ReadDir(z.baseDir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), extractDirPrefix) {
+			if err := os.RemoveAll(filepath.Join(z.baseDir, entry.Name())); err != nil {
+				log.Debug("could not remove an old extraction", "name", entry.Name(), "err", err)
+			}
+		}
+	}
+	return os.MkdirTemp(z.baseDir, extractDirPrefix+"*")
+}
+
+// archiveRoot returns the top-level directory of the archive extracted to dir.
+// It is normally called name, after the archive. Other names are accepted when
+// there is nothing else in dir.
+func archiveRoot(dir, name string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && (entry.Name() == name || len(entries) == 1) {
+			return filepath.Join(dir, entry.Name()), nil
+		}
+	}
+	return "", fmt.Errorf("archive has no top-level directory %q", name)
+}
+
+// replaceDir renames source to target. An existing target is first moved to
+// backup, and back if source cannot be renamed.
+func replaceDir(source, target, backup string) error {
+	err := os.Rename(target, backup)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	hadTarget := err == nil
+	if err := os.Rename(source, target); err != nil {
+		if hadTarget {
+			err = errors.Join(err, os.Rename(backup, target))
+		}
+		return err
+	}
+	return nil
+}
+
 // ExtractBundle extracts a compressed bundle (zip, tar.xz) to the specified output directory.
 func ExtractBundle(bundle, out string) error {
 	// This is how I extracted an extension from a path in a cross-platform manner before
@@ -827,7 +872,8 @@ func ExtractBundle(bundle, out string) error {
 	return fmt.Errorf("unknown format %v", extension)
 }
 
-// untarXZ extracts a .tar.xz file to the specified output directory.
+// untarXZ extracts a .tar.xz file to the specified output directory. It runs no
+// external programs.
 func untarXZ(in, out string) error {
 	var timer time.Time
 	if meta.Debug {
@@ -872,7 +918,7 @@ func untarXZ(in, out string) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := root.MkdirAll(target, header.FileInfo().Mode()&(^fs.ModeDir)); err != nil {
+			if err := root.MkdirAll(target, header.FileInfo().Mode().Perm()); err != nil {
 				return fmt.Errorf("failed to create directory: %w", err)
 			}
 
@@ -886,7 +932,7 @@ func untarXZ(in, out string) error {
 				return err
 			}
 
-			outFile, err := root.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode())
+			outFile, err := root.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, header.FileInfo().Mode().Perm())
 			if err != nil {
 				return fmt.Errorf("failed to create file: %w", err)
 			}
@@ -898,6 +944,22 @@ func untarXZ(in, out string) error {
 			}
 			outFile.Close()
 
+		case tar.TypeLink:
+			// Linkname is the path of an earlier entry in the archive.
+			source := filepath.Clean(header.Linkname)
+			if source == target {
+				continue
+			}
+			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
+				return fmt.Errorf("failed to create parent directory: %w", err)
+			}
+			if err := unlinkExisting(root, target); err != nil {
+				return err
+			}
+			if err := root.Link(source, target); err != nil {
+				return fmt.Errorf("failed to create hard link: %w", err)
+			}
+
 		case tar.TypeSymlink:
 			if err := root.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return fmt.Errorf("failed to create parent directory: %w", err)
@@ -907,6 +969,12 @@ func untarXZ(in, out string) error {
 				return fmt.Errorf("failed to create symlink: %w", err)
 			}
 		}
+	}
+
+	// The tar reader stops at its end marker, before the last checksum and the
+	// footer. Read on, so that a damaged or truncated archive is an error.
+	if _, err := io.Copy(io.Discard, xzReader); err != nil {
+		return fmt.Errorf("failed to verify archive: %w", err)
 	}
 
 	if meta.Debug {
@@ -1048,26 +1116,11 @@ type installRequest struct {
 func ExtractInstall(input string) installRequest {
 	log.Debug("ExtractInstall", "input", input)
 	var req installRequest
-	colonIdx := strings.Index(input, ":")
-	atIdx := strings.Index(input, "@")
-
-	if colonIdx != -1 {
-		req.Site = input[:colonIdx]
-		if atIdx != -1 {
-			req.Package = input[colonIdx+1 : atIdx]
-			req.Version = input[atIdx+1:]
-		} else {
-			req.Package = input[colonIdx+1:]
-		}
-	} else {
-		if atIdx != -1 {
-			req.Package = input[:atIdx]
-			req.Version = input[atIdx+1:]
-		} else {
-			req.Package = input
-		}
+	// Only a ":" before the "@" separates a site; the version may hold one too.
+	req.Package, req.Version, _ = strings.Cut(input, "@")
+	if site, pkg, ok := strings.Cut(req.Package, ":"); ok {
+		req.Site, req.Package = site, pkg
 	}
-
 	return req
 }
 
